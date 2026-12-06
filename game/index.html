@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Beyond the Black Hole</title>
+  <style>
+    html, body { margin: 0; padding: 0; background: #000; overflow: hidden; height: 100%; }
+    body { font-family: 'Arial', sans-serif; color: #F4F5FA; }
+    canvas { display: block; }
+
+    /* Full-screen menu overlay, mostly transparent so the 3D scene shows through */
+    #menu {
+      position: absolute; inset: 0; z-index: 10;
+      display: flex; flex-direction: column;
+      justify-content: space-between; align-items: center;
+      padding: 48px 24px 40px;
+      pointer-events: none;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0) 28%, rgba(0,0,0,0) 62%, rgba(0,0,0,0.65) 100%);
+    }
+    #menu.hidden { display: none; }
+
+    .title-block { text-align: center; pointer-events: none; }
+    .title-block h1 {
+      margin: 0;
+      font-size: 64px; line-height: 1.05; letter-spacing: 10px; font-weight: 800;
+      background: linear-gradient(180deg, #F4F5FA 30%, #55D9E8 75%, #7655D9 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      text-shadow: 0 0 32px rgba(85, 217, 232, 0.35);
+    }
+    .title-block .tagline {
+      margin: 14px 0 0;
+      font-size: 17px; letter-spacing: 7px; color: #FFC857;
+      text-shadow: 0 0 14px rgba(255, 200, 87, 0.55);
+    }
+    .title-block .subtitle {
+      margin: 8px 0 0; font-size: 13px; letter-spacing: 2px; color: rgba(244, 245, 250, 0.65);
+    }
+
+    .menu-buttons {
+      position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-direction: column; gap: 12px; align-items: center;
+      pointer-events: auto;
+    }
+    .menu-buttons button, .panel button, .map-panel button {
+      width: 264px; padding: 13px 20px;
+      font-size: 19px; letter-spacing: 3px; font-weight: 700;
+      font-family: 'Arial', sans-serif; cursor: pointer;
+      color: #F4F5FA; background: rgba(16, 23, 43, 0.72);
+      border: 1px solid #55D9E8; border-radius: 6px;
+      transition: background 0.15s, box-shadow 0.15s, border-color 0.15s, transform 0.05s;
+    }
+    .menu-buttons button:hover, .panel button:hover {
+      background: rgba(85, 217, 232, 0.18);
+      border-color: #FFC857;
+      box-shadow: 0 0 18px rgba(85, 217, 232, 0.45);
+    }
+    .menu-buttons button:active, .panel button:active { transform: scale(0.98); }
+    .menu-buttons button.primary {
+      background: rgba(118, 85, 217, 0.55); border-color: #FFC857;
+    }
+    .menu-buttons button.primary:hover {
+      background: rgba(118, 85, 217, 0.8);
+      box-shadow: 0 0 22px rgba(255, 200, 87, 0.5);
+    }
+    .menu-foot {
+      font-size: 12px; letter-spacing: 2px; color: rgba(244, 245, 250, 0.5);
+      pointer-events: none;
+    }
+
+    /* Small modal panels for Settings and Credits */
+    .panel {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      z-index: 20; width: 380px; max-width: 90vw;
+      background: rgba(16, 23, 43, 0.92);
+      border: 1px solid #55D9E8; border-radius: 10px;
+      padding: 24px 26px; box-shadow: 0 0 40px rgba(0, 0, 0, 0.8);
+    }
+    .panel.hidden { display: none; }
+    .panel h2 {
+      margin: 0 0 6px; font-size: 22px; letter-spacing: 4px; color: #55D9E8;
+    }
+    .panel p { font-size: 14px; line-height: 1.6; color: rgba(244, 245, 250, 0.85); }
+    .panel .row { margin: 16px 0; }
+    .panel label { display: block; font-size: 13px; letter-spacing: 2px; color: #FFC857; margin-bottom: 8px; }
+    .panel .seg { display: flex; gap: 8px; }
+    .panel .seg button { width: auto; flex: 1; padding: 9px 10px; font-size: 15px; letter-spacing: 2px; }
+    .panel .seg button.active { background: rgba(85, 217, 232, 0.3); border-color: #FFC857; }
+    .panel input[type="range"] { width: 100%; accent-color: #55D9E8; }
+    .panel .val { font-size: 13px; color: rgba(244, 245, 250, 0.7); }
+    .panel .close-btn { width: 100%; margin-top: 8px; }
+    .panel .credit-line { font-size: 13px; color: rgba(244, 245, 250, 0.6); margin: 4px 0; }
+
+    /* Flight HUD: corners only, center of the screen stays clear */
+    #hud { position: absolute; inset: 0; z-index: 10; pointer-events: none; font-family: 'Arial', sans-serif; }
+    #hud.hidden { display: none; }
+    .hud-box {
+      position: absolute; background: linear-gradient(180deg, rgba(10, 26, 48, 0.88), rgba(8, 18, 36, 0.78));
+      border: 1px solid rgba(85, 217, 232, 0.55); border-radius: 10px;
+      border-top: 2px solid rgba(85, 217, 232, 0.75);
+      padding: 10px 14px; color: #F4F5FA;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(140, 230, 245, 0.16);
+    }
+    .hud-box .lbl { font-size: 12px; letter-spacing: 3px; color: #55D9E8; }
+    .hud-box .val { font-size: 16px; font-weight: 700; letter-spacing: 1px; margin-top: 2px; }
+    .hud-box .sub { font-size: 12px; color: rgba(244, 245, 250, 0.7); margin-top: 2px; }
+    #hudDest { top: 18px; left: 18px; }
+    #hudDest .val { color: #FFC857; }
+    #hudHead { top: 18px; left: 50%; transform: translateX(-50%); text-align: center; }
+    #hudSpeedBox { bottom: 18px; left: 18px; min-width: 190px; }
+    #hudSpeedBox .big { font-size: 30px; font-weight: 800; color: #F4F5FA; }
+    #hudSpeedBox .big small { font-size: 13px; color: rgba(244, 245, 250, 0.6); }
+    .bar { height: 6px; background: rgba(244, 245, 250, 0.15); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+    .bar > div { height: 100%; background: #55D9E8; border-radius: 3px; transition: width 0.12s linear; }
+    #hudBoostBox { bottom: 18px; right: 18px; min-width: 190px; text-align: right; }
+    #hudBoostBar { background: #FFC857; }
+    #hudBoostBar.low { background: #FF8066; }
+    #hudWarn {
+      position: absolute;
+      top: 84px; left: 50%; transform: translateX(-50%);
+      color: #FF8066; font-size: 14px; font-weight: 700; letter-spacing: 3px;
+      text-shadow: 0 0 12px rgba(255, 128, 102, 0.7);
+    }
+    #hudWarn.hidden { display: none; }
+    #hudHint {
+      position: absolute;
+      bottom: 96px; left: 50%; transform: translateX(-50%);
+      background: rgba(16, 23, 43, 0.8); border: 1px solid rgba(85, 217, 232, 0.5);
+      border-radius: 8px; padding: 10px 16px; font-size: 13px; letter-spacing: 1px;
+      color: #F4F5FA; text-align: center; white-space: nowrap;
+    }
+    #hudHint.hidden { display: none; }
+    #hudHint b { color: #FFC857; }
+    /* M12-hud: slim side panels. 208 px wide, translucent, small type,
+       pinned to the left and right edges so the ship, the big planet
+       and the centre of the screen stay clear. */
+    .hud-box.hud-side {
+      width: 190px; padding: 8px 10px;
+      background: rgba(8, 18, 36, 0.62);
+      border: 1px solid rgba(85, 217, 232, 0.35); border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+    .hud-side .lbl { font-size: 10px; letter-spacing: 2px; }
+    .hud-side .lbl span { color: #FFC857; }
+    .side-title { font-size: 13px; font-weight: 800; letter-spacing: 1px; color: #FFC857; margin-top: 2px; }
+    .side-desc { font-size: 11px; line-height: 1.45; color: rgba(244, 245, 250, 0.75); margin-top: 2px; }
+    .side-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; font-size: 11px; }
+    .side-row .k { color: rgba(244, 245, 250, 0.6); letter-spacing: 1px; font-size: 10px; padding-top: 1px; white-space: nowrap; }
+    .side-row .v { font-weight: 700; color: #F4F5FA; text-align: right; }
+    .side-row .v.gold { color: #FFC857; }
+    .side-bar { height: 4px; margin-top: 6px; }
+    .side-bar > div { background: #FFC857; }
+    .side-chips { display: flex; gap: 5px; margin-top: 6px; }
+    .side-chips span {
+      flex: 1; text-align: center; padding: 3px 2px; font-size: 10px; letter-spacing: 1px;
+      color: #10172B; border-radius: 4px; font-weight: 700;
+    }
+    .side-chips .tech { background: #55D9E8; }
+    .side-chips .sugar { background: #FF9ECB; }
+    .side-chips .spore { background: #B388FF; }
+    #hudMissionPanel { top: 168px; left: 18px; }
+    #hudShipPanel { top: 288px; left: 18px; }
+    #hudTargetPanel { top: 56px; right: 18px; }
+    #hudDiscPanel { top: 156px; right: 18px; }
+    .marker {
+      position: absolute; transform: translate(-50%, -130%);
+      text-align: center; pointer-events: none; display: none;
+    }
+    .marker-name {
+      display: block; font-size: 12px; font-weight: 700; letter-spacing: 2px;
+      color: #F4F5FA; text-shadow: 0 0 8px rgba(0, 0, 0, 0.9);
+    }
+    .marker-dist { display: block; font-size: 11px; color: #55D9E8; text-shadow: 0 0 8px rgba(0, 0, 0, 0.9); }
+    .marker::after {
+      content: ''; display: block; width: 8px; height: 8px; margin: 3px auto 0;
+      background: #55D9E8; border-radius: 50%;
+      box-shadow: 0 0 10px rgba(85, 217, 232, 0.9);
+    }
+
+    /* Cinematic overlays */
+    #flash { position: absolute; inset: 0; z-index: 15; background: #fff; opacity: 0; pointer-events: none; }
+    #cineText {
+      position: absolute; top: 22%; left: 50%; transform: translateX(-50%);
+      z-index: 16; text-align: center; pointer-events: none; width: 90%;
+    }
+    #cineText.hidden { display: none; }
+    #cineMain { font-size: 34px; font-weight: 800; letter-spacing: 6px; color: #F4F5FA; text-shadow: 0 0 24px rgba(85, 217, 232, 0.6); }
+    #cineSub { margin-top: 10px; font-size: 16px; letter-spacing: 3px; color: #FFC857; text-shadow: 0 0 14px rgba(255, 200, 87, 0.6); }
+    #skipHint {
+      position: absolute; bottom: 24px; right: 24px; z-index: 16;
+      font-size: 13px; letter-spacing: 2px; color: rgba(244, 245, 250, 0.75);
+      background: rgba(16, 23, 43, 0.7); border: 1px solid rgba(85, 217, 232, 0.4);
+      border-radius: 6px; padding: 8px 12px; pointer-events: none;
+    }
+    #skipHint.hidden { display: none; }
+
+    /* Galaxy Map (M3): star chart on the left, briefing panel on the right */
+    #galaxyMap {
+      position: absolute; inset: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(2, 4, 12, 0.72); pointer-events: auto;
+    }
+    #galaxyMap.hidden { display: none; }
+    .map-panel {
+      width: 1080px; max-width: 96vw; max-height: 92vh; overflow: hidden;
+      background: linear-gradient(160deg, rgba(13, 32, 58, 0.97), rgba(8, 18, 38, 0.97));
+      border: 1px solid rgba(85, 217, 232, 0.6); border-radius: 16px; padding: 20px 22px;
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.8), 0 0 60px rgba(85, 217, 232, 0.12), inset 0 1px 0 rgba(140, 230, 245, 0.2);
+    }
+    .map-panel h2 { margin: 0; font-size: 24px; letter-spacing: 5px; color: #55D9E8; }
+    .map-panel .map-sub { margin: 6px 0 14px; font-size: 13px; letter-spacing: 1px; color: rgba(244, 245, 250, 0.65); }
+    .map-body { display: flex; gap: 18px; }
+    .map-chart-wrap {
+      position: relative; flex: 1 1 58%; min-height: 360px;
+      border: 1px solid rgba(85, 217, 232, 0.4); border-radius: 14px; overflow: hidden;
+      background: radial-gradient(circle at 50% 78%, #0a1430 0%, #04060f 70%);
+      box-shadow: inset 0 0 60px rgba(85, 217, 232, 0.08);
+    }
+    #mapChart { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #mapNodes { position: absolute; inset: 0; }
+    .map-node {
+      position: absolute; transform: translate(-50%, -50%);
+      background: none; border: none; cursor: pointer; padding: 0;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+    }
+    .map-node-dot {
+      width: 28px; height: 28px; border-radius: 50%;
+      background: rgba(4, 6, 15, 0.65);
+      box-shadow: 0 0 16px var(--pc, #55D9E8), 0 0 4px #fff inset;
+      border: 2px solid rgba(255, 255, 255, 0.65);
+      transition: transform 0.12s;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden;
+    }
+    .map-node-dot svg { display: block; width: 28px; height: 28px; }
+    .map-node:hover .map-node-dot { transform: scale(1.25); }
+    .map-node.selected .map-node-dot {
+      transform: scale(1.35);
+      outline: 2px solid #FFC857; outline-offset: 3px;
+    }
+    .map-node.locked .map-node-dot { opacity: 0.45; border-style: dashed; box-shadow: none; }
+    .map-node-label {
+      font-size: 12px; font-weight: 700; letter-spacing: 2px; color: #F4F5FA;
+      text-shadow: 0 0 8px rgba(0, 0, 0, 0.95); white-space: nowrap;
+    }
+    .map-node-tag { font-size: 10px; letter-spacing: 2px; color: #FF8066; font-weight: 700; text-shadow: 0 0 8px rgba(0,0,0,0.95); }
+    #mapPlayer {
+      position: absolute; transform: translate(-50%, -50%); pointer-events: none;
+      width: 0; height: 0;
+      border-left: 8px solid transparent; border-right: 8px solid transparent;
+      border-bottom: 14px solid #FFC857;
+      filter: drop-shadow(0 0 6px rgba(255, 200, 87, 0.9));
+    }
+    #mapPlayer::after {
+      content: 'YOU'; position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+      font-size: 10px; font-weight: 700; letter-spacing: 2px; color: #FFC857;
+      text-shadow: 0 0 8px rgba(0, 0, 0, 0.95);
+    }
+    .map-legend {
+      position: absolute; left: 10px; bottom: 8px; font-size: 11px; letter-spacing: 1px;
+      color: rgba(244, 245, 250, 0.7); text-shadow: 0 0 6px rgba(0,0,0,0.9);
+    }
+    .map-legend b { color: #55D9E8; }
+    .map-side { flex: 1 1 42%; min-width: 300px; max-height: calc(92vh - 220px); overflow-y: auto; padding-right: 4px; }
+    /* The generic .map-panel button rule also matches chart nodes and
+       zone buttons; these overrides win on specificity. */
+    .map-panel button.map-node { width: auto; padding: 0; background: none; border: none; box-shadow: none; }
+    .map-panel button.map-zone { width: 100%; }
+    #mapEmpty {
+      padding: 22px 16px; text-align: center; font-size: 14px; line-height: 1.7;
+      color: rgba(244, 245, 250, 0.7); border: 1px dashed rgba(85, 217, 232, 0.4);
+      border-radius: 8px;
+    }
+    #mapEmpty.hidden, #mapDetail.hidden, #mapZoneDetail.hidden { display: none; }
+    #mapDetail, #mapZoneDetail {
+      padding: 14px; border: 1px solid rgba(85, 217, 232, 0.45); border-radius: 14px;
+      background: linear-gradient(165deg, rgba(13, 34, 64, 0.9), rgba(8, 18, 38, 0.9)); margin-bottom: 12px;
+      box-shadow: inset 0 1px 0 rgba(140, 230, 245, 0.16), 0 4px 20px rgba(0, 0, 0, 0.4);
+    }
+    .map-detail-top { display: flex; gap: 16px; align-items: center; }
+    .map-preview {
+      width: 150px; height: 150px; flex: none; border-radius: 50%; overflow: hidden;
+      border: 2px solid rgba(85, 217, 232, 0.6);
+      box-shadow: 0 0 32px rgba(85, 217, 232, 0.35), inset 0 0 24px rgba(0, 0, 0, 0.4);
+      background: radial-gradient(circle at 50% 50%, #0a1a30 0%, #04060f 78%);
+    }
+    .map-detail-head { flex: 1; }
+    #mapDetailName { font-size: 26px; font-weight: 800; letter-spacing: 2px; color: #7DE6F2; }
+    .map-detail-cat { font-size: 13px; letter-spacing: 2px; color: #55D9E8; margin: 6px 0 10px; }
+    /* Navigator-device gauges (Rozeta ref): segmented bars, words not numbers */
+    .map-gauges { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 10px 0 2px; }
+    .map-gauge .g-lbl { font-size: 11px; letter-spacing: 2px; color: #55D9E8; margin-bottom: 6px; }
+    .map-gauge .g-lbl span { color: rgba(244, 245, 250, 0.65); letter-spacing: 1px; }
+    .gauge { display: flex; gap: 3px; }
+    .gauge i { width: 15px; height: 7px; border-radius: 2px; background: rgba(244, 245, 250, 0.16); }
+    .gauge i.on { background: #55D9E8; box-shadow: 0 0 6px rgba(85, 217, 232, 0.7); }
+    .gauge.warn i.on { background: #FFC857; box-shadow: 0 0 6px rgba(255, 200, 87, 0.7); }
+    .gauge.danger i.on { background: #FF8066; box-shadow: 0 0 6px rgba(255, 128, 102, 0.7); }
+    .map-status { font-size: 12px; letter-spacing: 2px; padding: 4px 8px; border-radius: 4px; }
+    .map-status.ok { background: rgba(85, 217, 232, 0.2); color: #55D9E8; }
+    .map-status.locked { background: rgba(255, 128, 102, 0.2); color: #FF8066; }
+    .map-detail-desc { margin: 8px 0 4px; font-size: 14px; line-height: 1.6; color: rgba(244, 245, 250, 0.85); }
+    .map-lock-note {
+      margin: 10px 0 4px; padding: 10px; font-size: 13px; line-height: 1.6;
+      color: #FFC857; background: rgba(255, 128, 102, 0.12);
+      border: 1px solid rgba(255, 128, 102, 0.5); border-radius: 6px;
+    }
+    .map-row {
+      display: flex; gap: 10px; padding: 4px 0;
+      border-bottom: 1px solid rgba(244, 245, 250, 0.08); font-size: 13px;
+    }
+    .map-row-lbl { flex: none; width: 118px; letter-spacing: 1px; color: #55D9E8; font-size: 11px; padding-top: 2px; }
+    .map-row-val { flex: 1; color: rgba(244, 245, 250, 0.9); line-height: 1.5; }
+    .map-zones-title { margin: 8px 0 8px; font-size: 12px; letter-spacing: 3px; color: #FFC857; }
+    .map-zones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .map-zone {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+      padding: 9px 12px; cursor: pointer; text-align: left;
+      background: rgba(85, 217, 232, 0.07); border: 1px solid rgba(85, 217, 232, 0.4);
+      border-radius: 8px; color: #F4F5FA; font-family: 'Arial', sans-serif;
+    }
+    .map-zone:hover { background: rgba(85, 217, 232, 0.16); border-color: #FFC857; }
+    .map-zone.selected { background: rgba(118, 85, 217, 0.35); border-color: #FFC857; }
+    .map-zone-name { font-size: 15px; font-weight: 700; letter-spacing: 1px; }
+    .map-zone-diff { font-size: 11px; letter-spacing: 2px; color: #55D9E8; }
+    .map-zone-head { font-size: 17px; font-weight: 800; letter-spacing: 2px; color: #FFC857; margin-bottom: 6px; }
+    .land-btn {
+      width: 100%; margin-top: 12px; padding: 14px; font-size: 17px; letter-spacing: 3px;
+      font-weight: 800; font-family: 'Arial', sans-serif; cursor: pointer;
+      color: #062312; background: linear-gradient(180deg, #3DDC84, #1FAE5F);
+      border: 1px solid rgba(125, 230, 242, 0.7); border-radius: 8px;
+      box-shadow: 0 0 18px rgba(61, 220, 132, 0.35);
+    }
+    .land-btn:hover { background: linear-gradient(180deg, #5CE89B, #25C06B); box-shadow: 0 0 26px rgba(61, 220, 132, 0.55); }
+    .map-panel .close-btn { width: 100%; margin-top: 14px; }
+
+    /* Landing stepper: 5 steps, ref Landing Zone Selection. Dots joined
+       by a line; done steps green, current step gold with a glow. */
+    .land-steps {
+      display: flex; list-style: none; margin: 2px 0 16px; padding: 0;
+    }
+    .land-steps li {
+      flex: 1; text-align: center; position: relative; padding: 24px 4px 0;
+      font-size: 11px; font-weight: 700; letter-spacing: 2px; color: rgba(244, 245, 250, 0.45);
+    }
+    .land-steps li small {
+      display: block; margin-top: 3px; font-size: 10px; font-weight: 400;
+      letter-spacing: 1px; color: rgba(244, 245, 250, 0.4);
+    }
+    .land-steps li::before {
+      content: ''; position: absolute; top: 5px; left: 50%; transform: translateX(-50%);
+      width: 12px; height: 12px; border-radius: 50%;
+      background: rgba(244, 245, 250, 0.12); border: 2px solid rgba(85, 217, 232, 0.45);
+    }
+    .land-steps li::after {
+      content: ''; position: absolute; top: 11px; left: calc(-50% + 10px); right: calc(50% + 10px);
+      height: 2px; background: rgba(85, 217, 232, 0.25);
+    }
+    .land-steps li:first-child::after { display: none; }
+    .land-steps li.done { color: #7BE495; }
+    .land-steps li.done::before { background: #7BE495; border-color: #7BE495; }
+    .land-steps li.done::after { background: rgba(123, 228, 149, 0.6); }
+    .land-steps li.active { color: #FFC857; }
+    .land-steps li.active::before {
+      background: #FFC857; border-color: #FFC857;
+      box-shadow: 0 0 12px rgba(255, 200, 87, 0.9);
+    }
+    #landingOverlay .land-steps { width: 860px; max-width: 92vw; margin-top: 30px; }
+
+    /* Landing transition overlay */
+    #landingOverlay {
+      position: absolute; inset: 0; z-index: 25; pointer-events: none;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: linear-gradient(to bottom, rgba(2,4,12,0.25), rgba(2,4,12,0.55));
+      transition: background 0.4s;
+    }
+    #landingOverlay.hidden { display: none; }
+    #landingOverlay.black { background: #000; }
+    #landingPhase { font-size: 30px; font-weight: 800; letter-spacing: 6px; color: #F4F5FA; text-shadow: 0 0 24px rgba(85, 217, 232, 0.6); }
+    #landingSub { margin-top: 10px; font-size: 15px; letter-spacing: 3px; color: #FFC857; text-shadow: 0 0 14px rgba(255, 200, 87, 0.6); }
+
+    /* On-foot HUD */
+    #footHud { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
+    #footHud.hidden { display: none; }
+    #footLoc { top: 18px; left: 18px; }
+    #footLoc .val { color: #FFC857; }
+    #footHint {
+      position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%);
+      background: rgba(16, 23, 43, 0.8); border: 1px solid rgba(85, 217, 232, 0.5);
+      border-radius: 8px; padding: 10px 16px; font-size: 13px; letter-spacing: 1px;
+      color: #F4F5FA; text-align: center; white-space: nowrap;
+    }
+    #footHint b { color: #FFC857; }
+    #returnShipBtn {
+      position: absolute; bottom: 18px; right: 18px; pointer-events: auto;
+      width: auto; padding: 11px 18px; font-size: 14px; letter-spacing: 2px; font-weight: 700;
+      font-family: 'Arial', sans-serif; cursor: pointer; color: #F4F5FA;
+      background: rgba(16, 23, 43, 0.72); border: 1px solid #55D9E8; border-radius: 6px;
+    }
+    #returnShipBtn:hover { background: rgba(85, 217, 232, 0.18); border-color: #FFC857; }
+
+    /* On-foot objective box (M6): live objective, discovery and inventory counts */
+    #footObj { top: 18px; right: 18px; min-width: 240px; }
+    #footObj .val { color: #55D9E8; }
+    #footObj .row-line { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 13px; }
+    #footObj .row-line .k { color: rgba(244, 245, 250, 0.65); letter-spacing: 2px; font-size: 11px; padding-top: 1px; }
+    #footObj .row-line .v { font-weight: 700; color: #FFC857; }
+    #logBtn {
+      margin-top: 10px; width: 100%; padding: 8px; font-size: 13px; letter-spacing: 2px; font-weight: 700;
+      font-family: 'Arial', sans-serif; cursor: pointer; color: #10172B;
+      background: #55D9E8; border: none; border-radius: 6px; pointer-events: auto;
+    }
+    #logBtn:hover { background: #7de6f2; }
+
+    /* Scanner overlays (M6) */
+    #scanLabels { position: absolute; inset: 0; z-index: 11; pointer-events: none; overflow: hidden; }
+    .scan-label {
+      position: absolute; transform: translate(-50%, -130%);
+      display: none; text-align: center; white-space: nowrap;
+    }
+    .scan-label-name {
+      display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: 2px;
+      color: #FFC857; background: rgba(16, 23, 43, 0.8);
+      border: 1px solid #FFC857; border-radius: 4px; padding: 3px 8px;
+      text-shadow: 0 0 8px rgba(0, 0, 0, 0.9);
+    }
+    .scan-label-dist {
+      display: block; font-size: 11px; letter-spacing: 1px; color: #55D9E8;
+      text-shadow: 0 0 8px rgba(0, 0, 0, 0.9); margin-top: 3px;
+    }
+    .scan-label.scanned .scan-label-name { color: #7BE495; border-color: #7BE495; }
+    .scan-label.scanning .scan-label-name { color: #55D9E8; border-color: #55D9E8; box-shadow: 0 0 14px rgba(85, 217, 232, 0.7); }
+    #scanReticle {
+      position: absolute; top: 50%; left: 50%; z-index: 11; pointer-events: none;
+      width: 26px; height: 26px; margin: -13px 0 0 -13px;
+      border: 2px solid rgba(85, 217, 232, 0.9); border-radius: 50%;
+      box-shadow: 0 0 12px rgba(85, 217, 232, 0.6), inset 0 0 8px rgba(85, 217, 232, 0.4);
+    }
+    #scanReticle::after {
+      content: ''; position: absolute; top: 50%; left: 50%; width: 4px; height: 4px;
+      margin: -2px 0 0 -2px; background: #55D9E8; border-radius: 50%;
+    }
+    #scanReticle.hidden { display: none; }
+    #scanFlash {
+      position: absolute; inset: 0; z-index: 11; pointer-events: none; opacity: 0;
+      background: radial-gradient(circle at center, rgba(85, 217, 232, 0) 55%, rgba(85, 217, 232, 0.28) 100%);
+    }
+    #scanFlash.go { animation: scanflash 1.2s ease-out; }
+    @keyframes scanflash { 0% { opacity: 1; } 100% { opacity: 0; } }
+    #scanProgress {
+      position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%);
+      z-index: 11; width: 320px; text-align: center; pointer-events: none;
+    }
+    #scanProgress.hidden { display: none; }
+    #scanProgressName { font-size: 13px; font-weight: 700; letter-spacing: 2px; color: #55D9E8; text-shadow: 0 0 10px rgba(0,0,0,0.9); margin-bottom: 6px; }
+    #scanProgressBar { height: 8px; background: rgba(244, 245, 250, 0.18); border: 1px solid rgba(85, 217, 232, 0.6); border-radius: 4px; overflow: hidden; }
+    #scanProgressFill { height: 100%; width: 0%; background: #55D9E8; border-radius: 4px; }
+    #scanToasts {
+      position: absolute; top: 96px; left: 50%; transform: translateX(-50%);
+      z-index: 12; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
+    }
+    .scan-toast {
+      background: rgba(16, 23, 43, 0.9); border: 1px solid #55D9E8; border-radius: 6px;
+      padding: 9px 18px; font-size: 15px; font-weight: 700; letter-spacing: 2px; color: #55D9E8;
+      text-shadow: 0 0 10px rgba(85, 217, 232, 0.5); white-space: nowrap;
+      transition: opacity 0.8s;
+    }
+    .scan-toast.gold { color: #FFC857; border-color: #FFC857; text-shadow: 0 0 10px rgba(255, 200, 87, 0.5); }
+    .scan-toast.fade { opacity: 0; }
+
+    /* Discovery Log panel (M6) */
+    #discoveryLog { width: 520px; max-width: 92vw; max-height: 84vh; overflow-y: auto; }
+    #discoveryLog.hidden { display: none; }
+    #logCount { font-size: 12px; letter-spacing: 2px; color: #FFC857; margin: 4px 0 12px; }
+    .log-entry {
+      padding: 10px 12px; margin-bottom: 8px; border: 1px solid rgba(85, 217, 232, 0.4);
+      border-radius: 8px; background: rgba(85, 217, 232, 0.05);
+    }
+    .log-entry.special { border-color: #FFC857; background: rgba(255, 200, 87, 0.08); }
+    .log-name { font-size: 15px; font-weight: 800; letter-spacing: 1px; color: #F4F5FA; }
+    .log-entry.special .log-name { color: #FFC857; }
+    .log-meta { font-size: 11px; letter-spacing: 2px; color: #55D9E8; margin: 3px 0 6px; }
+    .log-desc { font-size: 13px; line-height: 1.55; color: rgba(244, 245, 250, 0.85); }
+    .log-empty { padding: 18px; text-align: center; font-size: 14px; line-height: 1.7; color: rgba(244, 245, 250, 0.65); border: 1px dashed rgba(85, 217, 232, 0.4); border-radius: 8px; }
+    .log-sec { margin: 16px 0 6px; font-size: 12px; letter-spacing: 3px; color: #FFC857; }
+    .log-chip {
+      display: inline-block; margin: 0 6px 6px 0; padding: 5px 10px; font-size: 13px; font-weight: 700;
+      color: #10172B; background: #55D9E8; border-radius: 20px;
+    }
+    .log-empty-line { font-size: 13px; color: rgba(244, 245, 250, 0.6); }
+
+    /* M8 mission row in the foot HUD (NMS Log style: current mission
+       with its objective count on top, gold when the chain is done) */
+    #footMission { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(85, 217, 232, 0.3); }
+    #footMission .lbl { font-size: 11px; letter-spacing: 2px; color: #55D9E8; }
+    #footMission .lbl span { color: #FFC857; }
+    #footMissionTitle { font-size: 15px; font-weight: 800; letter-spacing: 1px; color: #F4F5FA; margin-top: 2px; }
+    #footMissionTitle.gold { color: #FFC857; }
+    #footMissionDesc { font-size: 12px; line-height: 1.45; color: rgba(244, 245, 250, 0.75); margin-top: 2px; }
+    #hudMission { color: #55D9E8; }
+    #hudUfo { color: #7BE495; font-weight: 700; display: none; }
+
+    /* M8 vitals box, bottom-left (Subnautica style: O2 + energy bars
+       with numbers, resource chips below) */
+    #footVitals { bottom: 18px; left: 18px; min-width: 240px; }
+    .vital-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+    .vital-row .k { flex: none; width: 58px; font-size: 11px; letter-spacing: 2px; color: rgba(244, 245, 250, 0.65); }
+    .vital-bar { flex: 1; margin-top: 0; }
+    .vital-bar > div { background: #55D9E8; }
+    #footOxyFill.low { background: #FF8066; }
+    #footOxyFill.blink { animation: oxyblink 0.7s steps(2) infinite; }
+    @keyframes oxyblink { 0% { opacity: 1; } 50% { opacity: 0.25; } 100% { opacity: 1; } }
+    #footEnergyFill.low { background: #FF8066; }
+    .vital-row .v { flex: none; width: 38px; text-align: right; font-size: 13px; font-weight: 700; color: #FFC857; }
+    .res-row { display: flex; gap: 6px; margin-top: 10px; }
+    .res-chip {
+      flex: 1; text-align: center; padding: 5px 4px; font-size: 11px; letter-spacing: 1px;
+      color: #10172B; border-radius: 4px; font-weight: 700;
+    }
+    .res-chip.tech { background: #55D9E8; }
+    .res-chip.sugar { background: #FF9ECB; }
+    .res-chip.spore { background: #B388FF; }
+    .res-chip b { font-size: 13px; }
+
+    /* M8 mission rows in the Discovery Log (Outer Wilds Ship Log style:
+       one card per mission, status word on the right) */
+    .mission-row {
+      padding: 9px 12px; margin-bottom: 8px; border-radius: 8px;
+      border: 1px solid rgba(244, 245, 250, 0.2); background: rgba(244, 245, 250, 0.04);
+    }
+    .mission-row.current { border-color: #FFC857; background: rgba(255, 200, 87, 0.08); }
+    .mission-row.done { border-color: rgba(123, 228, 149, 0.6); background: rgba(123, 228, 149, 0.06); }
+    .mission-row.gold-line { border-color: #FFC857; background: rgba(255, 200, 87, 0.12); }
+    .mission-row.gold-line .mission-desc { color: #FFC857; font-weight: 700; }
+    .mission-head { display: flex; align-items: baseline; gap: 8px; }
+    .mission-id { font-size: 12px; font-weight: 800; letter-spacing: 2px; color: #55D9E8; }
+    .mission-title { flex: 1; font-size: 14px; font-weight: 800; letter-spacing: 1px; color: #F4F5FA; }
+    .mission-status { font-size: 11px; font-weight: 800; letter-spacing: 2px; color: rgba(244, 245, 250, 0.55); }
+    .mission-row.current .mission-status { color: #FFC857; }
+    .mission-row.done .mission-status { color: #7BE495; }
+    .mission-desc { font-size: 13px; line-height: 1.5; color: rgba(244, 245, 250, 0.8); margin-top: 3px; }
+    .log-chip.res-tech { background: #55D9E8; }
+    .log-chip.res-sugar { background: #FF9ECB; }
+    .log-chip.res-spore { background: #B388FF; }
+
+    /* M12d Central Spaceport Workshop (Nexus Prime Market + Research Lab) */
+    #workshopPanel { width: 560px; max-height: 88vh; overflow-y: auto; background: rgba(10, 16, 32, 0.97); }
+    #workshopSub { font-size: 13px; line-height: 1.5; color: rgba(244, 245, 250, 0.7); margin: 2px 0 4px; }
+    #workshopOwned { font-size: 12px; letter-spacing: 2px; color: #7BE495; margin: 8px 0 2px; min-height: 15px; }
+    .ws-row {
+      padding: 12px; margin-bottom: 10px; border: 1px solid rgba(85, 217, 232, 0.4);
+      border-radius: 8px; background: rgba(85, 217, 232, 0.05);
+    }
+    .ws-row.maxed { border-color: rgba(123, 228, 149, 0.6); background: rgba(123, 228, 149, 0.06); }
+    .ws-head { display: flex; align-items: baseline; gap: 8px; }
+    .ws-name { flex: 1; font-size: 16px; font-weight: 800; letter-spacing: 1px; color: #F4F5FA; }
+    .ws-tag { font-size: 10px; font-weight: 800; letter-spacing: 2px; color: #55D9E8; }
+    .ws-pips { font-size: 13px; letter-spacing: 2px; color: #FFC857; }
+    .ws-desc { font-size: 13px; line-height: 1.5; color: rgba(244, 245, 250, 0.8); margin-top: 4px; }
+    .ws-effect { font-size: 13px; font-weight: 700; color: #55D9E8; margin-top: 5px; }
+    .ws-buy { display: flex; align-items: center; gap: 10px; margin-top: 9px; }
+    .ws-cost { flex: 1; }
+    .ws-cost .log-chip { margin-bottom: 0; }
+    .ws-maxed { font-size: 12px; font-weight: 800; letter-spacing: 2px; color: #7BE495; }
+    #workshopPanel .ws-btn {
+      width: auto; padding: 8px 18px; font-size: 14px; letter-spacing: 2px; font-weight: 800;
+      font-family: 'Arial', sans-serif; cursor: pointer; color: #10172B;
+      background: #FFC857; border: none; border-radius: 6px;
+    }
+    #workshopPanel .ws-btn:hover { background: #ffd97a; }
+    #workshopPanel .ws-btn:disabled { background: rgba(244, 245, 250, 0.2); color: rgba(244, 245, 250, 0.5); cursor: default; }
+    #workshopBtn, #workshopBtnFlight {
+      pointer-events: auto; width: auto; padding: 8px 14px; margin-top: 8px;
+      font-size: 13px; letter-spacing: 2px; font-weight: 700; font-family: 'Arial', sans-serif;
+      cursor: pointer; color: #10172B; background: #FFC857; border: none; border-radius: 6px;
+    }
+    #workshopBtn:hover, #workshopBtnFlight:hover { background: #ffd97a; }
+    #workshopBtnFlight { margin-top: 10px; }
+    #footUpgrades { font-size: 11px; letter-spacing: 1px; color: #7BE495; margin-top: 8px; min-height: 13px; }
+
+    /* M12f mute button: always visible, top right, above HUD panels */
+    #muteBtn {
+      position: absolute; top: 12px; right: 12px; z-index: 30;
+      width: auto; padding: 8px 12px; font-size: 12px; letter-spacing: 2px; font-weight: 700;
+      font-family: 'Arial', sans-serif; cursor: pointer; color: #F4F5FA;
+      background: rgba(16, 23, 43, 0.72); border: 1px solid #55D9E8; border-radius: 6px;
+    }
+    #muteBtn:hover { background: rgba(85, 217, 232, 0.18); border-color: #FFC857; }
+
+    /* M12e NPC dialog panel (ZORP on Nexus Prime, PIP on Donutopia) */
+    #npcPanel { width: 520px; max-width: 92vw; background: rgba(10, 16, 32, 0.97); }
+    #npcRole { font-size: 12px; letter-spacing: 3px; color: #55D9E8; margin: 2px 0 10px; }
+    #npcTopic { font-size: 12px; font-weight: 800; letter-spacing: 2px; color: #FFC857; margin-bottom: 8px; }
+    #npcBody { font-size: 15px; line-height: 1.65; color: rgba(244, 245, 250, 0.9); min-height: 74px; }
+    .npc-btns { display: flex; gap: 10px; margin-top: 14px; }
+    .npc-btns button { flex: 1; }
+    #npcPanel .close-btn { width: auto; margin-top: 0; }
+    #npcNext { background: #FFC857; color: #10172B; border: none; }
+    #npcNext:hover { background: #ffd97a; }
+    #npcPrompt {
+      position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%);
+      background: rgba(16, 23, 43, 0.9); border: 1px solid #FFC857; border-radius: 8px;
+      padding: 10px 16px; font-size: 14px; letter-spacing: 1px; color: #F4F5FA;
+      white-space: nowrap; pointer-events: none; z-index: 11;
+    }
+    #npcPrompt.hidden { display: none; }
+    #npcPrompt b { color: #FFC857; }
+  </style>
+</head>
+<body>
+  <button id="muteBtn">SOUND: ON (M)</button>
+  <div id="menu">
+    <div class="title-block">
+      <h1>BEYOND THE BLACKHOLE</h1>
+      <p class="tagline">FALL BEYOND THE UNKNOWN.</p>
+      <p class="subtitle">A SPACE EXPLORATION ADVENTURE</p>
+    </div>
+    <div class="menu-buttons">
+      <button id="startBtn" class="primary">START GAME</button>
+      <button id="settingsBtn">SETTINGS</button>
+      <button id="creditsBtn">CREDITS</button>
+    </div>
+    <div class="menu-foot">WASD MOVE &nbsp;.&nbsp; MOUSE DRAG TO LOOK &nbsp;.&nbsp; v0.1 MENU BUILD</div>
+  </div>
+
+  <div id="settingsPanel" class="panel hidden">
+    <h2>SETTINGS</h2>
+    <div class="row">
+      <label>GRAPHICS QUALITY</label>
+      <div class="seg">
+        <button id="qualityHigh" class="active">HIGH</button>
+        <button id="qualityLow">LOW</button>
+      </div>
+    </div>
+    <div class="row">
+      <label>MOUSE SENSITIVITY</label>
+      <input id="sensitivityRange" type="range" min="0.5" max="2" step="0.1" value="1">
+      <span class="val" id="sensitivityVal">1.0x</span>
+    </div>
+    <button id="settingsClose" class="close-btn">CLOSE</button>
+  </div>
+
+  <div id="creditsPanel" class="panel hidden">
+    <h2>CREDITS</h2>
+    <p>BEYOND THE BLACKHOLE is an original space exploration adventure built with Three.js for the make.fun Best Space Exploration Game competition.</p>
+    <p class="credit-line">Design and code: BBH build team</p>
+    <p class="credit-line">Engine: Three.js 0.152.0 (vendored, offline)</p>
+    <p class="credit-line">Visual reference: Gargantua from Interstellar and NASA black hole imagery</p>
+    <button id="creditsClose" class="close-btn">CLOSE</button>
+  </div>
+
+  <!-- Flight HUD (shown after the cinematic hands over control) -->
+  <div id="hud" class="hidden">
+    <div id="markers"></div>
+    <div class="hud-box" id="hudDest">
+      <div class="lbl">DESTINATION</div>
+      <div class="val">Unknown Region</div>
+      <div class="sub">OBJECTIVE: Open Galaxy Map (Tab)</div>
+      <div class="sub" id="hudMission">MISSION M01/4: FIRST LIGHT (0/1)</div>
+      <div class="sub" id="hudUfo">EVENT: Unidentified craft crossing the sky</div>
+      <button id="workshopBtnFlight">WORKSHOP (B)</button>
+    </div>
+    <div class="hud-box" id="hudHead">
+      <div class="lbl">HEADING</div>
+      <div class="val" id="hudHeading">000 deg</div>
+    </div>
+    <div class="hud-box hud-side" id="hudMissionPanel">
+      <div class="lbl">ACTIVE MISSION <span id="hudMissionNum2">M01/4</span></div>
+      <div class="side-title" id="hudMissionTitle2">FIRST LIGHT</div>
+      <div class="side-desc" id="hudMissionDesc2">Scan the Grand Departure Ring at Nexus Prime Central Spaceport.</div>
+      <div class="bar side-bar"><div id="hudMissionBar" style="width:0%"></div></div>
+      <div class="side-row"><span class="k">PROGRESS</span><span class="v gold" id="hudMissionProg">0/1</span></div>
+    </div>
+    <div class="hud-box hud-side" id="hudShipPanel">
+      <div class="lbl">SHIP SYSTEMS</div>
+      <div class="side-row"><span class="k">BOOST MAX</span><span class="v" id="hudShipBoost">100</span></div>
+      <div class="side-row"><span class="k">SCAN RANGE</span><span class="v" id="hudShipScan">30 m</span></div>
+      <div class="side-row"><span class="k">PLANETS LANDED</span><span class="v" id="hudShipLanded">0/6</span></div>
+      <div class="side-desc" id="hudShipUpg">No upgrades installed.</div>
+    </div>
+    <div class="hud-box hud-side" id="hudTargetPanel">
+      <div class="lbl">NEAREST TARGET</div>
+      <div class="side-title" id="hudTargetName">Donutopia</div>
+      <div class="side-row"><span class="k" id="hudTargetStatus">Available</span><span class="v gold" id="hudTargetDist">52 u</span></div>
+      <div class="side-row"><span class="k">NEXT</span><span class="v" id="hudTargetNext">Letterverse . 65 u</span></div>
+    </div>
+    <div class="hud-box hud-side" id="hudDiscPanel">
+      <div class="lbl">DISCOVERY LOG</div>
+      <div class="side-row"><span class="k">FOUND</span><span class="v gold" id="hudDiscCount">0/11</span></div>
+      <div class="side-desc" id="hudDiscLast">No discoveries yet. Land and scan (F).</div>
+      <div class="side-row"><span class="k">ITEMS</span><span class="v" id="hudDiscInv">0 items</span></div>
+      <div class="side-chips"><span class="tech">TECH <b id="hudDiscTech">0</b></span><span class="sugar">SUGAR <b id="hudDiscSugar">0</b></span><span class="spore">SPORE <b id="hudDiscSpore">0</b></span></div>
+    </div>
+    <div class="hud-box" id="hudSpeedBox">
+      <div class="lbl">SPEED</div>
+      <div class="big"><span id="hudSpeed">0</span> <small>km/h</small></div>
+      <div class="bar"><div id="hudSpeedBar" style="width:0%"></div></div>
+    </div>
+    <div class="hud-box" id="hudBoostBox">
+      <div class="lbl">BOOST <span id="hudBoostState">READY</span></div>
+      <div class="bar"><div id="hudBoostBar" style="width:100%"></div></div>
+      <div class="sub">Hold SPACE to boost</div>
+    </div>
+    <div id="hudWarn" class="hidden">WARNING: LEAVING CHARTED SPACE. TURN BACK.</div>
+    <div id="hudHint" class="hidden"><b>W</b> accelerate &nbsp; <b>S</b> slow &nbsp; <b>A/D</b> turn &nbsp; <b>Q/E</b> roll &nbsp; <b>SPACE</b> boost &nbsp; <b>Drag mouse</b> look &nbsp; <b>TAB</b> Galaxy Map &nbsp; <b>B</b> workshop</div>
+  </div>
+
+  <!-- Cinematic overlays -->
+  <div id="flash"></div>
+  <div id="cineText" class="hidden">
+    <div id="cineMain"></div>
+    <div id="cineSub"></div>
+  </div>
+  <div id="skipHint" class="hidden">ESC or CLICK to skip</div>
+
+  <!-- Galaxy Map (M3): visual star chart + planet briefing + landing zones -->
+  <div id="galaxyMap" class="hidden">
+    <div class="map-panel">
+      <h2>GALAXY MAP</h2>
+      <p class="map-sub">BLACKHOLE UNIVERSE &nbsp;.&nbsp; Click a planet on the chart to read its briefing, then pick a landing zone.</p>
+      <ol class="land-steps" id="mapSteps">
+        <li>SPACECRAFT / ORBIT<small>Ship in orbit</small></li>
+        <li>PLANET SELECTION<small>Pick a planet</small></li>
+        <li>LANDING ZONE<small>Pick a landing zone</small></li>
+        <li>LANDING SEQUENCE<small>Descent to surface</small></li>
+        <li>PLANET EXPLORATION<small>Explore on foot</small></li>
+      </ol>
+      <div class="map-body">
+        <div class="map-chart-wrap">
+          <canvas id="mapChart"></canvas>
+          <div id="mapNodes"></div>
+          <div id="mapPlayer"></div>
+          <div class="map-legend"><b>-</b> charted route &nbsp; <b>- -</b> uncharted route &nbsp; &#9650; you</div>
+        </div>
+        <div class="map-side">
+          <div id="mapEmpty">Select a planet on the star chart.<br>Dashed routes lead to places whose coordinates are still hidden.</div>
+          <div id="mapDetail" class="hidden"></div>
+          <div id="mapZoneDetail" class="hidden"></div>
+        </div>
+      </div>
+      <button id="mapClose" class="close-btn">CLOSE (ESC)</button>
+    </div>
+  </div>
+
+  <!-- Landing transition overlay -->
+  <div id="landingOverlay" class="hidden">
+    <div id="landingPhase"></div>
+    <div id="landingSub"></div>
+    <ol class="land-steps" id="overlaySteps">
+      <li>SPACECRAFT / ORBIT<small>Ship in orbit</small></li>
+      <li>PLANET SELECTION<small>Pick a planet</small></li>
+      <li>LANDING ZONE<small>Pick a landing zone</small></li>
+      <li>LANDING SEQUENCE<small>Descent to surface</small></li>
+      <li>PLANET EXPLORATION<small>Explore on foot</small></li>
+    </ol>
+  </div>
+
+  <!-- On-foot HUD (shown after landing) -->
+  <div id="footHud" class="hidden">
+    <div class="hud-box" id="footLoc">
+      <div class="lbl">LOCATION</div>
+      <div class="val" id="footPlanet"></div>
+      <div class="sub" id="footZone"></div>
+      <div class="sub" id="footLandmark"></div>
+    </div>
+    <div class="hud-box" id="footObj">
+      <div id="footMission">
+        <div class="lbl">MISSION <span id="footMissionNum">M01/4</span></div>
+        <div id="footMissionTitle">FIRST LIGHT</div>
+        <div id="footMissionDesc">Scan the Grand Departure Ring at Nexus Prime Central Spaceport. (0/1)</div>
+      </div>
+      <div class="lbl">OBJECTIVE</div>
+      <div class="val" id="footObjective">Scan 3 anomalies (0/3)</div>
+      <div class="row-line"><span class="k">DISCOVERIES</span><span class="v" id="footDiscCount">0/9</span></div>
+      <div class="row-line"><span class="k">INVENTORY</span><span class="v" id="footInvCount">0 items</span></div>
+      <button id="logBtn">DISCOVERY LOG (L)</button>
+    </div>
+    <div class="hud-box" id="footVitals">
+      <div class="lbl">SUIT VITALS</div>
+      <div class="vital-row"><span class="k">OXYGEN</span><div class="bar vital-bar"><div id="footOxyFill" style="width:100%"></div></div><span class="v" id="footOxyVal">100%</span></div>
+      <div class="vital-row"><span class="k">ENERGY</span><div class="bar vital-bar"><div id="footEnergyFill" style="width:100%"></div></div><span class="v" id="footEnergyVal">100%</span></div>
+      <div class="res-row" id="footRes">
+        <span class="res-chip tech">TECH <b id="footResTech">0</b></span>
+        <span class="res-chip sugar">SUGAR <b id="footResSugar">0</b></span>
+        <span class="res-chip spore">SPORE <b id="footResSpore">0</b></span>
+      </div>
+      <div id="footUpgrades"></div>
+      <button id="workshopBtn">WORKSHOP (B)</button>
+    </div>
+    <div id="footHint"><b>WASD</b> move &nbsp; <b>Mouse</b> orbit &nbsp; <b>F</b> scanner &nbsp; <b>E</b> collect &nbsp; <b>G</b> talk &nbsp; <b>L</b> log &nbsp; <b>B</b> workshop &nbsp; <b>T</b> ship</div>
+    <div id="npcPrompt" class="hidden">Press <b>G</b> to talk to <span id="npcPromptName"></span></div>
+    <button id="returnShipBtn">RETURN TO SHIP (T)</button>
+  </div>
+
+  <!-- Scanner overlays (M6) -->
+  <div id="scanLabels"></div>
+  <div id="scanFlash"></div>
+  <div id="scanReticle" class="hidden"></div>
+  <div id="scanProgress" class="hidden">
+    <div id="scanProgressName">SCANNING</div>
+    <div id="scanProgressBar"><div id="scanProgressFill"></div></div>
+  </div>
+  <div id="scanToasts"></div>
+
+  <!-- Discovery Log panel (M6) -->
+  <div id="discoveryLog" class="panel hidden">
+    <h2>DISCOVERY LOG</h2>
+    <div id="logCount">0 / 9 DISCOVERIES</div>
+    <div class="log-sec">MISSIONS</div>
+    <div id="logMissions"></div>
+    <div class="log-sec">DISCOVERIES</div>
+    <div id="logList"></div>
+    <div class="log-sec">EVENTS</div>
+    <div id="logEvents"></div>
+    <div class="log-sec">INVENTORY</div>
+    <div id="logInv"></div>
+    <div class="log-sec">RESOURCES</div>
+    <div id="logRes"></div>
+    <button id="logClose" class="close-btn">CLOSE (L)</button>
+  </div>
+
+  <!-- Central Spaceport Workshop panel (M12d) -->
+  <div id="workshopPanel" class="panel hidden">
+    <h2>CENTRAL SPACEPORT WORKSHOP</h2>
+    <div id="workshopSub">Nexus Prime . Market + Research Lab . Spend collected resources on ship and suit upgrades. Upgrades apply at once and stay saved.</div>
+    <div class="log-sec">YOUR RESOURCES</div>
+    <div id="workshopRes"></div>
+    <div id="workshopOwned">No upgrades installed yet.</div>
+    <div class="log-sec">UPGRADES</div>
+    <div id="workshopList"></div>
+    <button id="workshopClose" class="close-btn">CLOSE (B)</button>
+  </div>
+
+  <!-- NPC dialog panel (M12e) -->
+  <div id="npcPanel" class="panel hidden">
+    <h2 id="npcName">ZORP</h2>
+    <div id="npcRole">NEXUS GUIDE</div>
+    <div id="npcTopic"></div>
+    <div id="npcBody"></div>
+    <div class="npc-btns">
+      <button id="npcNext" class="close-btn">NEXT (G)</button>
+      <button id="npcClose" class="close-btn">CLOSE (ESC)</button>
+    </div>
+  </div>
+
+  <script src="vendor/three.min.js"></script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
