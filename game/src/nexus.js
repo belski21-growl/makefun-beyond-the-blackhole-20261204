@@ -64,16 +64,23 @@ function curvedTower(rng, h, accent) {
   const body = cyl(2.6 + rng() * 1.4, 3.0 + rng() * 1.4, h, bodyMat, 24);
   body.position.y = h / 2;
   g.add(body);
-  // Window band: thin glowing ring partway up.
+  // Window band: thin glowing ring partway up. Tall towers get a
+  // second, lower band so the shaft is not one blank stretch.
   const band = cyl(2.75 + rng() * 1.2, 2.75 + rng() * 1.2, 0.5, glow(accent, 0.85), 24);
   band.position.y = h * (0.55 + rng() * 0.2);
   g.add(band);
-  // Roof: dome or flat ring, picked by seed.
-  if (rng() > 0.5) {
+  if (h > 16) {
+    const band2 = cyl(2.9 + rng(), 2.9 + rng(), 0.4, glow(accent, 0.7), 24);
+    band2.position.y = h * 0.3;
+    g.add(band2);
+  }
+  // Roof: dome, flat ring plus cap, or spire cone with a glowing tip.
+  const roofRoll = rng();
+  if (roofRoll < 0.4) {
     const dome = new THREE.Mesh(new THREE.SphereGeometry(2.6 + rng(), 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), trimMat);
     dome.position.y = h;
     g.add(dome);
-  } else {
+  } else if (roofRoll < 0.7) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.35, 10, 28), trimMat);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = h + 0.3;
@@ -81,6 +88,13 @@ function curvedTower(rng, h, accent) {
     const cap = cyl(1.2, 1.6, 1.2, bodyMat, 16);
     cap.position.y = h + 0.6;
     g.add(cap);
+  } else {
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(1.8, h * 0.35, 12), trimMat);
+    spire.position.y = h + h * 0.175;
+    g.add(spire);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.4, 10, 8), glow(accent, 1));
+    tip.position.y = h + h * 0.35 + 0.3;
+    g.add(tip);
   }
   return g;
 }
@@ -220,27 +234,66 @@ function buildCentral(terrain) {
   const g = new THREE.Group();
   const h = terrain.heightAt;
 
-  // Grand Departure Ring landmark: tall vertical torus, cyan rim,
-  // standing on two angled supports over a base platform.
+  // Grand Departure Ring landmark, M14b bigger and brighter: radius
+  // 9.5, tube 1.2, stronger cyan emissive, a second thin outer ring
+  // and a light ring on the base platform, so it dominates the plaza
+  // instead of reading as a plain silver hoop.
   const ring = new THREE.Group();
-  const torus = new THREE.Mesh(new THREE.TorusGeometry(8, 0.9, 14, 48),
-    std(0xd8dee8, { roughness: 0.4, metalness: 0.5, emissive: 0x55d9e8, emissiveIntensity: 0.35 }));
-  torus.position.y = 9.5;
+  const torus = new THREE.Mesh(new THREE.TorusGeometry(9.5, 1.2, 14, 48),
+    std(0xd8dee8, { roughness: 0.4, metalness: 0.5, emissive: 0x55d9e8, emissiveIntensity: 0.55 }));
+  torus.position.y = 11;
   ring.add(torus);
-  const innerGlow = new THREE.Mesh(new THREE.TorusGeometry(8, 0.25, 8, 48), glow(0x55d9e8, 1));
-  innerGlow.position.y = 9.5;
+  const innerGlow = new THREE.Mesh(new THREE.TorusGeometry(9.5, 0.35, 8, 48), glow(0x55d9e8, 1));
+  innerGlow.position.y = 11;
   ring.add(innerGlow);
+  const outerGlow = new THREE.Mesh(new THREE.TorusGeometry(10.9, 0.18, 8, 48), glow(0x55d9e8, 0.8));
+  outerGlow.position.y = 11;
+  ring.add(outerGlow);
   for (const s of [-1, 1]) {
-    const leg = cyl(0.7, 1.0, 7, std(0x39424f, { metalness: 0.5, roughness: 0.4 }), 10);
-    leg.position.set(s * 5.6, 3.5, 0);
+    const leg = cyl(0.9, 1.2, 8.5, std(0x39424f, { metalness: 0.5, roughness: 0.4 }), 10);
+    leg.position.set(s * 6.6, 4.25, 0);
     leg.rotation.z = s * 0.35;
     ring.add(leg);
   }
-  const base = cyl(10.5, 11.5, 0.8, std(0x3a4356, { roughness: 0.6, metalness: 0.4 }), 36);
+  const base = cyl(12, 13, 0.8, std(0x3a4356, { roughness: 0.6, metalness: 0.4 }), 36);
   base.position.y = 0.4;
   ring.add(base);
+  const baseGlow = new THREE.Mesh(new THREE.RingGeometry(9.2, 10.2, 48), glow(0x55d9e8, 0.6));
+  baseGlow.rotation.x = -Math.PI / 2;
+  baseGlow.position.y = 0.85;
+  ring.add(baseGlow);
   ring.position.set(0, h(0, -20), -20);
   g.add(ring);
+
+  // M14b central spire: the tallest, most iconic tower on Nexus
+  // Prime, rising behind the ring at (0, -36). Tapered shaft, two
+  // glowing window bands, a crown cone and a gold beacon light, so
+  // the skyline has one peak the eye lands on. Kept clear of the
+  // scattered towers by the avoid entry below.
+  const spire = new THREE.Group();
+  const spireBase = cyl(3.6, 4.6, 12, std(0xd8dee8, { roughness: 0.5, metalness: 0.2 }), 24);
+  spireBase.position.y = 6;
+  spire.add(spireBase);
+  const spireMid = cyl(2.4, 3.2, 9, std(0xb8c8d8, { roughness: 0.45, metalness: 0.3 }), 20);
+  spireMid.position.y = 16.5;
+  spire.add(spireMid);
+  for (const by of [8, 18]) {
+    const sband = cyl(3.3, 3.3, 0.5, glow(0x55d9e8, 0.9), 24);
+    sband.position.y = by;
+    spire.add(sband);
+  }
+  const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 5, 16),
+    std(0x55d9e8, { roughness: 0.35, metalness: 0.4, emissive: 0x55d9e8, emissiveIntensity: 0.5 }));
+  crown.position.y = 23.5;
+  spire.add(crown);
+  const spireBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 10), glow(0xffc857, 1));
+  spireBeacon.position.y = 26.4;
+  spire.add(spireBeacon);
+  const spireLight = new THREE.PointLight(0x55d9e8, 0.9, 50);
+  spireLight.position.y = 24;
+  spire.add(spireLight);
+  spire.position.set(0, h(0, -36), -36);
+  g.add(spire);
 
   // Landing pads ringing the plaza.
   const pads = [[-17, -4, 6], [17, -4, 6], [-13, 16, 5], [14, 15, 5]];
@@ -305,7 +358,7 @@ function buildCentral(terrain) {
   // Curved towers around the plaza edge, seeded heights and accents.
   const towerSpots = scatterPositions(rng, 11, {
     minR: 30, maxR: 48,
-    avoid: [{ x: 0, z: 8, r: 8 }, { x: 0, z: -20, r: 14 }],
+    avoid: [{ x: 0, z: 8, r: 8 }, { x: 0, z: -20, r: 14 }, { x: 0, z: -36, r: 9 }],
     minGap: 6,
   });
   const accents = [0x55d9e8, 0xffc857, 0x7655d9, 0xff8066];

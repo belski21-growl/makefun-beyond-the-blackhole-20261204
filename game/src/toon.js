@@ -57,20 +57,33 @@ function makeSign(text, fg, bg) {
 // Giant mushroom house: stone cottage base, huge orange cap with white
 // dots, arched wooden door, round windows, red plank steps. The
 // Toonworld landmark, straight from the reference screenshot.
+// M14b: the old base was a short wide near-white cylinder that read
+// as a floating white box under the cap. Now the stem is slimmer and
+// taller with a warm cream color, a darker warm base band that grounds
+// it, and a collar under the cap so the stem flows into the cap
+// instead of ending in a hard white edge.
 function mushroomHouse(rng, scale) {
   const s = scale || 1;
   const g = new THREE.Group();
-  const stone = std(0xd8cdb8, { roughness: 0.85 });
-  const base = cyl(2.6 * s, 3.0 * s, 2.6 * s, stone, 20);
-  base.position.y = 1.3 * s;
+  const stone = std(0xf0d9a8, { roughness: 0.85 });
+  const base = cyl(2.0 * s, 2.5 * s, 3.0 * s, stone, 20);
+  base.position.y = 1.5 * s;
   g.add(base);
+  // Darker warm band at the foot, so the house sits on the ground.
+  const foot = cyl(2.55 * s, 2.7 * s, 0.5 * s, std(0xc9a86a, { roughness: 0.9 }), 20);
+  foot.position.y = 0.25 * s;
+  g.add(foot);
+  // Collar where the stem meets the cap: a smooth warm transition.
+  const collar = cyl(2.3 * s, 2.0 * s, 0.5 * s, std(0xe8c88f, { roughness: 0.8 }), 20);
+  collar.position.y = 2.85 * s;
+  g.add(collar);
   // Cap: squashed orange hemisphere, slightly tilted for a cartoon lean.
   const cap = new THREE.Mesh(
     new THREE.SphereGeometry(3.6 * s, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2),
     std(0xff7b24, { roughness: 0.45, emissive: 0xff7b24, emissiveIntensity: 0.08 })
   );
   cap.scale.y = 0.75;
-  cap.position.y = 2.6 * s;
+  cap.position.y = 3.0 * s;
   cap.rotation.z = 0.05;
   g.add(cap);
   // White dots on the cap.
@@ -80,64 +93,75 @@ function mushroomHouse(rng, scale) {
     const dot = new THREE.Mesh(new THREE.SphereGeometry((0.35 + rng() * 0.25) * s, 10, 8),
       std(0xfff6e8, { roughness: 0.4 }));
     const dx = Math.cos(a) * r * s, dz = Math.sin(a) * r * s;
-    const dy = 2.6 * s + Math.sqrt(Math.max(0, (3.6 * s) * (3.6 * s) - dx * dx - dz * dz)) * 0.75 * 0.92;
+    const dy = 3.0 * s + Math.sqrt(Math.max(0, (3.6 * s) * (3.6 * s) - dx * dx - dz * dz)) * 0.75 * 0.92;
     dot.position.set(dx, dy, dz);
     dot.scale.y = 0.5;
     g.add(dot);
   }
   // Arched wooden door (box + half cylinder top).
   const door = box(1.4 * s, 1.8 * s, 0.18 * s, std(0x8a5a2e, { roughness: 0.8 }));
-  door.position.set(0, 0.9 * s, 2.95 * s);
+  door.position.set(0, 0.9 * s, 2.3 * s);
   g.add(door);
   const doorTop = new THREE.Mesh(new THREE.CylinderGeometry(0.7 * s, 0.7 * s, 0.18 * s, 12, 1, false, 0, Math.PI),
     std(0x8a5a2e, { roughness: 0.8 }));
   doorTop.rotation.x = Math.PI / 2;
   doorTop.rotation.z = Math.PI / 2;
-  doorTop.position.set(0, 1.8 * s, 2.95 * s);
+  doorTop.position.set(0, 1.8 * s, 2.3 * s);
   g.add(doorTop);
   const knob = new THREE.Mesh(new THREE.SphereGeometry(0.09 * s, 8, 8), glow(0xffc857, 1));
-  knob.position.set(0.45 * s, 0.9 * s, 3.08 * s);
+  knob.position.set(0.45 * s, 0.9 * s, 2.42 * s);
   g.add(knob);
   // Round windows with warm glow.
   for (const wx of [-1.7, 1.7]) {
     const win = new THREE.Mesh(new THREE.CircleGeometry(0.5 * s, 16), glow(0xffd166, 0.95));
-    win.position.set(wx * s, 1.7 * s, 2.92 * s);
+    win.position.set(wx * s, 1.7 * s, 2.3 * s);
     g.add(win);
     const frame = new THREE.Mesh(new THREE.TorusGeometry(0.5 * s, 0.08 * s, 8, 20), std(0x6b4423, { roughness: 0.8 }));
-    frame.position.set(wx * s, 1.7 * s, 2.94 * s);
+    frame.position.set(wx * s, 1.7 * s, 2.32 * s);
     g.add(frame);
   }
   // Red plank steps up to the door.
   for (let i = 0; i < 3; i++) {
     const step = box((1.8 - i * 0.25) * s, 0.22 * s, 0.7 * s, std(0xd94f3d, { roughness: 0.8 }));
-    step.position.set(0, 0.11 * s + i * 0.22 * s, (3.6 + i * 0.55) * s);
+    step.position.set(0, 0.11 * s + i * 0.22 * s, (2.9 + i * 0.55) * s);
     g.add(step);
   }
   return g;
 }
 
 // Small mushroom cottage: same language, one third the size.
+// M14b: the old stem was a short wide near-white cylinder (1.1/1.3
+// radius, 1.4 tall) that read as a floating white box under the cap.
+// Now it is slimmer and taller (0.8/1.05 radius, 1.8 tall), warm cream
+// instead of flat white, with a darker foot band and a collar under
+// the cap, so it reads as a mushroom stem, not a white block.
 function smallMushroomHouse(rng, capColor) {
   const g = new THREE.Group();
-  const base = cyl(1.1, 1.3, 1.4, std(0xfff2d9, { roughness: 0.7 }), 14);
-  base.position.y = 0.7;
+  const base = cyl(0.8, 1.05, 1.8, std(0xf6e0b0, { roughness: 0.7 }), 14);
+  base.position.y = 0.9;
   g.add(base);
+  const foot = cyl(1.1, 1.2, 0.35, std(0xd9b380, { roughness: 0.85 }), 14);
+  foot.position.y = 0.18;
+  g.add(foot);
+  const collar = cyl(1.0, 0.85, 0.35, std(0xe8c88f, { roughness: 0.75 }), 14);
+  collar.position.y = 1.65;
+  g.add(collar);
   const cap = new THREE.Mesh(
     new THREE.SphereGeometry(1.7, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
     std(capColor, { roughness: 0.45, emissive: capColor, emissiveIntensity: 0.1 })
   );
   cap.scale.y = 0.72;
-  cap.position.y = 1.4;
+  cap.position.y = 1.8;
   g.add(cap);
   for (let i = 0; i < 4; i++) {
     const a = rng() * Math.PI * 2;
     const dot = new THREE.Mesh(new THREE.SphereGeometry(0.18 + rng() * 0.1, 8, 6), std(0xffffff, { roughness: 0.4 }));
-    dot.position.set(Math.cos(a) * (0.6 + rng() * 0.7), 1.4 + 0.7 + rng() * 0.5, Math.sin(a) * (0.6 + rng() * 0.7));
+    dot.position.set(Math.cos(a) * (0.6 + rng() * 0.7), 1.8 + 0.7 + rng() * 0.5, Math.sin(a) * (0.6 + rng() * 0.7));
     dot.scale.y = 0.5;
     g.add(dot);
   }
-  const door = box(0.6, 0.9, 0.1, std(0x6b4423, { roughness: 0.8 }));
-  door.position.set(0, 0.45, 1.28);
+  const door = box(0.6, 1.0, 0.1, std(0x6b4423, { roughness: 0.8 }));
+  door.position.set(0, 0.5, 0.95);
   g.add(door);
   return g;
 }

@@ -38,7 +38,12 @@ function radialTexture(size, stops) {
   for (const [at, color] of stops) g.addColorStop(at, color);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
-  return new THREE.CanvasTexture(c);
+  // M14-D: canvas colors are authored in sRGB; tagging the texture
+  // stops three from treating them as linear and washing them out
+  // on output (part of why the donut frosting read cream, not pink).
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 // Accretion disk texture: hot white-blue inner edge, gold middle, orange-red
@@ -53,9 +58,14 @@ function diskTexture() {
   const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, S / 2);
   g.addColorStop(0.00, 'rgba(0,0,0,0)');
   g.addColorStop(0.30, 'rgba(0,0,0,0)');
-  g.addColorStop(0.315, 'rgba(255,250,230,1)');
-  g.addColorStop(0.36, 'rgba(190,232,255,0.95)');
-  g.addColorStop(0.43, 'rgba(255,200,87,0.9)');
+  // M14-D: the old inner edge was near-white at full alpha, which
+  // additive blending blew out to a flat white core (38 percent pure
+  // white in the menu shot) that flooded the ship. The core is now
+  // warm gold at 0.9 alpha, the cool blue-white hint dimmed to 0.75,
+  // so the disk keeps its heat without clipping.
+  g.addColorStop(0.315, 'rgba(255,205,130,0.9)');
+  g.addColorStop(0.36, 'rgba(210,225,255,0.75)');
+  g.addColorStop(0.43, 'rgba(255,190,90,0.85)');
   g.addColorStop(0.55, 'rgba(255,128,102,0.75)');
   g.addColorStop(0.75, 'rgba(180,60,40,0.45)');
   g.addColorStop(0.92, 'rgba(90,20,30,0.18)');
@@ -71,12 +81,20 @@ function diskTexture() {
     ctx.arc(cx, cy, r * (S / 2), a0, a1);
     const hot = rand();
     ctx.strokeStyle = hot > 0.7
-      ? 'rgba(255,240,200,' + (0.10 + rand() * 0.25) + ')'
-      : 'rgba(255,120,60,' + (0.05 + rand() * 0.15) + ')';
+      ? 'rgba(255,240,200,' + (0.06 + rand() * 0.15) + ')'
+      : 'rgba(255,120,60,' + (0.04 + rand() * 0.10) + ')';
     ctx.lineWidth = 0.6 + rand() * 2.2;
     ctx.stroke();
   }
-  return new THREE.CanvasTexture(c);
+  // M14-D: sRGB tag (same wash-out fix as radialTexture) plus
+  // anisotropy, so the disk stays sharp where it is seen at a
+  // grazing angle instead of smearing. Kept at 4, not 8: 8 cost a
+  // third of the headless SwiftShader frame rate for no visible
+  // gain at this viewing angle.
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 // A few soft nebula clouds: big radial sprites, low opacity.
@@ -170,12 +188,12 @@ function createBlackHoleGroup() {
   group.add(photon);
   const photonHalo = new THREE.Mesh(
     new THREE.TorusGeometry(HOLE_R * 1.12, 0.45, 8, 100),
-    new THREE.MeshBasicMaterial({ color: 0xff8030, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0xff8030, transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending, depthWrite: false })
   );
   group.add(photonHalo);
 
   const arcMat = new THREE.MeshBasicMaterial({
-    color: 0xffb060, transparent: true, opacity: 0.55,
+    color: 0xffb060, transparent: true, opacity: 0.45,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
   });
   const arcTop = new THREE.Mesh(new THREE.TorusGeometry(HOLE_R * 1.25, 0.4, 8, 64, Math.PI * 0.8), arcMat);
@@ -195,7 +213,7 @@ function createBlackHoleGroup() {
   const disk = new THREE.Mesh(
     new THREE.RingGeometry(8, 26, 96, 1),
     new THREE.MeshBasicMaterial({
-      map: diskTex, transparent: true, side: THREE.DoubleSide,
+      map: diskTex, transparent: true, opacity: 0.92, side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending, depthWrite: false,
     })
   );
@@ -203,7 +221,7 @@ function createBlackHoleGroup() {
   const disk2 = new THREE.Mesh(
     new THREE.RingGeometry(10, 34, 96, 1),
     new THREE.MeshBasicMaterial({
-      map: diskTex, transparent: true, opacity: 0.35, side: THREE.DoubleSide,
+      map: diskTex, transparent: true, opacity: 0.3, side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending, depthWrite: false,
     })
   );
@@ -211,7 +229,7 @@ function createBlackHoleGroup() {
   diskGroup.add(disk2);
   const beamGlow = new THREE.Sprite(new THREE.SpriteMaterial({
     map: radialTexture(128, [[0, 'rgba(255,220,150,0.9)'], [0.5, 'rgba(255,150,70,0.35)'], [1, 'rgba(255,120,50,0)']]),
-    transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending,
+    transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   beamGlow.position.set(-16, 0, 0);
   beamGlow.scale.set(22, 10, 1);
@@ -235,10 +253,10 @@ function createBlackHoleGroup() {
 
   const holeGlow = new THREE.Sprite(new THREE.SpriteMaterial({
     map: radialTexture(256, [[0, 'rgba(255,140,60,0.5)'], [0.5, 'rgba(180,80,40,0.18)'], [1, 'rgba(0,0,0,0)']]),
-    transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending,
+    transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   holeGlow.position.set(0, 0, 0);
-  holeGlow.scale.set(70, 70, 1);
+  holeGlow.scale.set(60, 60, 1);
   group.add(holeGlow);
 
   function update(t, dt, speedMul) {
@@ -332,6 +350,7 @@ function makeShip() {
   mctx.textAlign = 'center'; mctx.textBaseline = 'middle';
   mctx.fillText('02', 64, 34);
   const markTex = new THREE.CanvasTexture(markCanvas);
+  markTex.colorSpace = THREE.SRGBColorSpace; // M14-D: keep the dark mark dark
   for (const side of [-1, 1]) {
     const mark = new THREE.Mesh(
       new THREE.PlaneGeometry(0.85, 0.42),
@@ -459,7 +478,9 @@ export function createMenuScene() {
   camera.position.set(0, 1.5, 0);
 
   scene.add(new THREE.AmbientLight(0x334455, 0.7));
-  const rim = new THREE.DirectionalLight(0x88aaff, 0.5);
+  // M14-D: rim up 0.5 to 0.75 so the ship keeps its modeling after
+  // the ACES filmic curve darkens mid-tones a touch.
+  const rim = new THREE.DirectionalLight(0x88aaff, 0.75);
   rim.position.set(30, 40, 60);
   scene.add(rim);
 
@@ -506,8 +527,11 @@ export function createMenuScene() {
   // Each group lookAt the camera, so its readable +Z face points at
   // the viewer. Colors from planetdata.js PLANET_DATA.
   const planetDefs = [
-    { id: 'donut', color: 0xff9ecb, scale: 0.20, pos: [-40, 4, -64] },
-    { id: 'letter', color: 0xd9a441, scale: 0.19, pos: [40, 6, -66] },
+    // M14-D: donut 0.20 to 0.23 (more pink pixels survive the trip
+    // to the screenshot), letter 0.19 to 0.30 and moved closer
+    // (z -66 to -60) so the gold A reads instead of a 25 px ball.
+    { id: 'donut', color: 0xff9ecb, scale: 0.23, pos: [-40, 4, -64] },
+    { id: 'letter', color: 0xd9a441, scale: 0.30, pos: [38, 5, -60] },
     { id: 'hollow', color: 0x8a6fd6, scale: 0.16, pos: [-38, -8, -60] },
     { id: 'astra', color: 0xff8fb3, scale: 0.19, pos: [38, -8, -58] },
   ];
@@ -519,12 +543,54 @@ export function createMenuScene() {
     p.lookAt(camera.position);
     p.userData.baseY = d.pos[1];
     p.userData.phase = d.pos[0] * 0.13;
+    // M14-D: the donut frosting (0xff6fa5 in planetshapes.js, which
+    // this batch may not touch) reads cream after the white face
+    // light and the PNG trip. Deepen it here at the menu level: a
+    // saturated pink base plus a pink emissive, so the ring survives
+    // as pink, not cream. Only the frosting mesh matches this color.
+    if (d.id === 'donut') {
+      p.traverse((o) => {
+        if (o.isMesh && o.material && o.material.color && o.material.color.getHex() === 0xff6fa5) {
+          o.material.color.setHex(0xff5c9d);
+          o.material.emissive.setHex(0xe0216b);
+          o.material.emissiveIntensity = 0.5;
+        }
+      });
+    }
+    // M14-D: the gold A monument (0xd9a441) sits on a gold sphere
+    // of the same color, so it melts into the ball. Recolor only
+    // the A boxes (legs 15 tall, bar 7.2 wide, apex, all BoxGeometry
+    // in gold, none of them the 2.2 glyph cubes) to a dark bronze
+    // that silhouettes against the bright sphere. Menu instance
+    // only: buildPlanetShape makes fresh materials per call, so
+    // flight and the Galaxy Map keep the original gold.
+    if (d.id === 'letter') {
+      p.traverse((o) => {
+        if (!o.isMesh || !o.material || !o.material.color) return;
+        if (o.material.color.getHex() !== 0xd9a441) return;
+        const gp = o.geometry && o.geometry.parameters;
+        if (!gp || gp.width === undefined) return;
+        const isCube = gp.width === 2.2 && gp.height === 2.2 && gp.depth === 2.2;
+        if (isCube) return;
+        o.material.color.setHex(0x8a5a14);
+        o.material.emissive.setHex(0x8a5a14);
+        o.material.emissiveIntensity = 0.35;
+      });
+    }
     scene.add(p);
     planets.push(p);
   }
+  // M14-D: a soft pink point light parked by the donut, so the
+  // frosting is lit pink from its own side instead of only by the
+  // white frontal light that washes it toward cream.
+  const donutLight = new THREE.PointLight(0xff5c9d, 0.9, 40);
+  donutLight.position.set(-34, 8, -50);
+  scene.add(donutLight);
   // Soft frontal light so the small planet faces toward the camera
   // read in color instead of going dark against the hole glow.
-  const faceLight = new THREE.PointLight(0xffffff, 0.7, 220);
+  // M14-D: 0.7 to 0.85, compensating the ACES darkening on the
+  // small planets the same way the rim light does for the ship.
+  const faceLight = new THREE.PointLight(0xffffff, 0.85, 220);
   faceLight.position.set(0, 6, -6);
   scene.add(faceLight);
 

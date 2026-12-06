@@ -29,6 +29,11 @@ export function createPlanetView(renderer) {
   const sunLight = new THREE.DirectionalLight(0xffffff, 1);
   sunLight.position.set(100, 100, 50);
   scene.add(sunLight);
+  scene.add(sunLight.target); // M15-A: target must be in the scene
+  // M15-A: one per-scene foot light that follows the player (colour
+  // and intensity set per planet in landOn, PLANET_SKIES untouched).
+  const footLight = new THREE.PointLight(0x55d9e8, 0.55, 26, 1.5);
+  scene.add(footLight);
 
   // Black hole placeholder: plain dark sphere. Moved up into the sky as
   // a distant feature on real terrain, back to the origin for the
@@ -92,35 +97,68 @@ export function createPlanetView(renderer) {
   astronaut.visible = false; // only on foot, never in menu/flight
   astronaut.rotation.order = 'YXZ'; // M12a: yaw, then slope tilt in facing frame
   scene.add(astronaut);
+  // M15-A: every suit mesh casts a real shadow (skip the transparent
+  // blob disc, which is only a soft grounding hint now).
+  astronaut.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (!mats.some((m) => m.transparent)) o.castShadow = true;
+  });
+  astronaut.userData.slopeTilt = { x: 0, z: 0 };
   const astroApi = astronaut.userData.api;
   // Player ground position (feet). The camera never stores the player.
-  // M12a grounding: the root Y is the HIGHEST visible ground under the
-  // feet, sampled at both boots (hip offsets +/-0.135, boot toe +0.18
-  // forward) plus the center, plus a 0.02 sole clearance. A single
-  // heightAt at the center buried one boot up to 0.086 on a steep slope
-  // (gradient 0.86, Hollowveil Spire) and 0.06 everywhere on the plaza
-  // disc, whose top sits above heightAt. Sampling the max under the
-  // footprint guarantees no boot ever sinks; the cost is a small float
-  // of the downhill boot on steep ground, which reads as planted.
-  const SOLE_CLEARANCE = 0.02;
+  // M14b grounding: the root Y is the visible ground at the CENTER of
+  // the feet plus a 0.01 sole clearance, and the suit tilts to the full
+  // local slope (clamp 0.80 rad). M12a used the HIGHEST ground under
+  // the footprint instead, which fixed boot burial but over-raised the
+  // root on slopes: the tilted boots sit at cos(tilt) times their
+  // lateral offset, not the full offset, so the downhill boot floated
+  // up to 0.294 on the Hollowveil steepest slope (corner-gap probe,
+  // M14b baseline) while the uphill boot still buried 0.067. On a
+  // planar slope, center height plus full tilt puts both boot soles
+  // exactly on the ground plane (the tilt makes the feet plane
+  // parallel to the ground), so the max sample is not needed. The tilt
+  // clamp must cover the steepest real slope: Hollowveil max gradient
+  // 0.914 (42.4 deg, 0.741 rad at (52,-6); 0.906 at the playable
+  // steepest (23.5,39)), Donutopia 0.549, so 0.80 rad covers every
+  // planet with margin. The plaza disc top is still handled:
+  // groundHeight returns the disc top inside the plaza, so the center
+  // sample never buries the boots there.
+  const SOLE_CLEARANCE = 0.01;
   function groundUnderFeet(x, z, facingAngle) {
     const t = terrain;
     if (!t) return 0;
     const gh = t.groundHeight || t.heightAt;
-    const fx = Math.sin(facingAngle), fz = Math.cos(facingAngle);
-    const rx = Math.cos(facingAngle), rz = -Math.sin(facingAngle);
-    let g = gh(x, z);
-    for (const s of [-1, 1]) {
-      const bx = x + rx * 0.135 * s + fx * 0.045;
-      const bz = z + rz * 0.135 * s + fz * 0.045;
-      g = Math.max(g, gh(bx, bz));
-    }
-    return g + SOLE_CLEARANCE;
+    return gh(x, z) + SOLE_CLEARANCE;
   }
   const player = new THREE.Vector3(0, 0, 0);
   const playerChest = new THREE.Vector3(0, 1.2, 0);
   // Facing of the suit, eased toward the movement direction.
   let facing = 0;
+  // M15-A: smoothed slope tilt (lerp toward the target at 5/s, so the
+  // suit does not snap over terrain noise; steady state unchanged).
+  let tiltXCur = 0, tiltZCur = 0;
+  // M15-A: snap the smoothed tilt to the local slope at once. Used on
+  // teleport and landing, where the position jumps discontinuously and
+  // lerping across the jump would leave the suit tilted wrong for
+  // seconds (in headless SwiftShader game time runs ~0.2x wall time,
+  // so a 1 s wait is only ~2 frames of lerp).
+  function snapTilt() {
+    if (!terrain) return;
+    const gh = terrain.groundHeight || terrain.heightAt;
+    const fx = Math.sin(facing), fz = Math.cos(facing);
+    const rx = Math.cos(facing), rz = -Math.sin(facing);
+    const gF = gh(player.x + fx * 0.5, player.z + fz * 0.5);
+    const gB = gh(player.x - fx * 0.5, player.z - fz * 0.5);
+    const gR = gh(player.x + rx * 0.5, player.z + rz * 0.5);
+    const gL = gh(player.x - rx * 0.5, player.z - rz * 0.5);
+    const clampTilt = (v) => Math.max(-0.80, Math.min(0.80, v));
+    tiltXCur = -clampTilt(Math.atan2(gF - gB, 1.0));
+    tiltZCur = clampTilt(Math.atan2(gR - gL, 1.0));
+    astronaut.rotation.x = tiltXCur;
+    astronaut.rotation.z = tiltZCur;
+    astronaut.userData.slopeTilt = { x: tiltXCur, z: tiltZCur };
+  }
   let speedNow = 0;
   const TPS = {
     dist: 4.5,
@@ -320,10 +358,15 @@ export function createPlanetView(renderer) {
       astronaut.rotation.y = facing;
     }
     astronaut.position.set(player.x, player.y, player.z);
-    // M12a slope tilt: lean the suit toward the ground normal so both
+    // M14b slope tilt: lean the suit toward the ground normal so both
     // boots meet a slope instead of one floating. Sampled 0.5 m ahead /
-    // behind and left / right of the feet, clamped to 0.20 rad so a
-    // cliff never lays the suit flat. Flat ground samples 0 tilt.
+    // behind and left / right of the feet. M12a clamped this to 0.20
+    // rad, which left a 0.5 rad mismatch on the Hollowveil steepest
+    // slope (0.74 rad) and floated the downhill boot up to 0.294.
+    // The clamp is now 0.80 rad: it covers the steepest real slope on
+    // any planet (Hollowveil 0.741 rad) with margin, and the terrain
+    // is smooth value noise with no cliffs, so a larger lean never
+    // lays the suit flat. Flat ground samples 0 tilt.
     if (terrain) {
       const gh = terrain.groundHeight || terrain.heightAt;
       const fx = Math.sin(facing), fz = Math.cos(facing);
@@ -332,9 +375,29 @@ export function createPlanetView(renderer) {
       const gB = gh(player.x - fx * 0.5, player.z - fz * 0.5);
       const gR = gh(player.x + rx * 0.5, player.z + rz * 0.5);
       const gL = gh(player.x - rx * 0.5, player.z - rz * 0.5);
-      const clampTilt = (v) => Math.max(-0.20, Math.min(0.20, v));
-      astronaut.rotation.x = -clampTilt(Math.atan2(gF - gB, 1.0));
-      astronaut.rotation.z = clampTilt(Math.atan2(gR - gL, 1.0));
+      const clampTilt = (v) => Math.max(-0.80, Math.min(0.80, v));
+      const targetX = -clampTilt(Math.atan2(gF - gB, 1.0));
+      const targetZ = clampTilt(Math.atan2(gR - gL, 1.0));
+      // M15-A Item 2: tilt root stays FULL (clamp 0.80, center ground
+      // + 0.01 clearance unchanged), only smoothed. The target tilt is
+      // published for astronaut.js, which counter-rotates torso + head.
+      const kTilt = 1 - Math.exp(-5 * dt);
+      tiltXCur += (targetX - tiltXCur) * kTilt;
+      tiltZCur += (targetZ - tiltZCur) * kTilt;
+      astronaut.rotation.x = tiltXCur;
+      astronaut.rotation.z = tiltZCur;
+      astronaut.userData.slopeTilt = { x: targetX, z: targetZ };
+    } else {
+      astronaut.userData.slopeTilt = { x: 0, z: 0 };
+    }
+    // M15-A Item 1: the sun follows the player at 80 units along this
+    // planet's sun direction, and the foot light rides with the player.
+    if (terrain) {
+      const sunDir = PLANET_SUN_DIR[activePlanetId] || PLANET_SUN_DIR.nexus;
+      sunLight.position.copy(player).addScaledVector(sunDir, 80);
+      sunLight.target.position.copy(player);
+      sunLight.target.updateMatrixWorld();
+      footLight.position.set(player.x + 3, player.y + 4, player.z + 2);
     }
     astroApi.update(dt, speedNow);
 
@@ -390,12 +453,20 @@ export function createPlanetView(renderer) {
     const dy = (ty === undefined ? 0 : ty) - (player.y + TPS.focusH);
     const horiz = Math.sqrt(dx * dx + dz * dz) || 1;
     const y = Math.atan2(-dx, -dz);
-    // Pitch so the target sits near the center of the frame: the view
-    // direction from the camera drops by pitch, so aim the drop at the
-    // target's elevation as seen from the camera.
-    const camY = player.y + TPS.focusH + Math.sin(pitch) * TPS.dist;
-    const camHoriz = Math.max(1, horiz - Math.cos(pitch) * TPS.dist);
-    const p = -Math.atan2(dy - (camY - (player.y + TPS.focusH)), camHoriz);
+    // M15-C: aim the pitch so the target sits near the centre of the
+    // frame. The camera sits TPS.dist BEHIND the player, so the
+    // camera-to-target horizontal distance is horiz + cos(pitch) *
+    // dist, not minus: the old formula subtracted it, collapsed to
+    // the 1 m clamp for any target closer than the camera distance,
+    // and drove pitch to the 1.0 rad max, which cropped tall close
+    // subjects (WISP's head) off the top of the frame. Solve
+    // p = atan2(sin(p)*D - dy, horiz + cos(p)*D) by fixed-point
+    // iteration; it converges in a few steps, and the result stays
+    // well under the 0.6 rad scan-aim lock for close targets.
+    let p = pitch;
+    for (let i = 0; i < 8; i++) {
+      p = Math.atan2(Math.sin(p) * TPS.dist - dy, horiz + Math.cos(p) * TPS.dist);
+    }
     setLook(y, Math.max(TPS.pitchMin, Math.min(TPS.pitchMax, p)));
     snapCamera();
   }
@@ -408,6 +479,7 @@ export function createPlanetView(renderer) {
     velocity.z = 0;
     astronaut.position.set(player.x, player.y, player.z);
     snapCamera();
+    snapTilt(); // M15-A: no lerp lag across a position jump
   }
 
   // TPS accessors for the scanner (M6/M8) and the test scripts.
@@ -458,7 +530,27 @@ export function createPlanetView(renderer) {
     toon: { bg: 0x14324a, sun: 0xfff2cc, amb: 0x606050, sunI: 1.2, hemiI: 0.6 },
     letter: { bg: 0x1c2438, sun: 0xffe9b0, amb: 0x505060, sunI: 1.15, hemiI: 0.55 },
   };
-  // Fog per zone. Donutopia: warm haze, far enough to see the hills.
+  // M15-A: sun direction per planet for the shadow-casting sunLight
+  // (follows the player at 80 units along this direction). Nexus high
+  // noon, Donutopia lower for long shadows, Hollowveil low, Toonworld
+  // and Letterverse high. PLANET_SKIES above is untouched.
+  const PLANET_SUN_DIR = {
+    nexus: new THREE.Vector3(0.6, 0.7, 0.35).normalize(),
+    donut: new THREE.Vector3(0.75, 0.45, 0.3).normalize(),
+    hollow: new THREE.Vector3(0.5, 0.35, 0.6).normalize(),
+    toon: new THREE.Vector3(0.6, 0.8, 0.3).normalize(),
+    letter: new THREE.Vector3(0.65, 0.7, 0.35).normalize(),
+  };
+  // M15-A: per-scene foot light colour + intensity (Hollowveil is
+  // brightest because its sun is the dimmest, 0.9).
+  const FOOT_LIGHTS = {
+    nexus: { color: 0x55d9e8, intensity: 0.55 },
+    donut: { color: 0xff9ecb, intensity: 0.6 },
+    hollow: { color: 0x7be495, intensity: 0.7 },
+    toon: { color: 0xffb020, intensity: 0.5 },
+    letter: { color: 0xd9a441, intensity: 0.5 },
+  };
+  let activePlanetId = 'nexus';
   // Hollowveil: thick teal fog, but near/far kept so the tower and
   // the glow plants stay visible from the spawn.
   const ZONE_FOG = {
@@ -499,6 +591,23 @@ export function createPlanetView(renderer) {
     sunLight.intensity = sky.sunI;
     ambientLight.color.setHex(sky.amb);
     hemiLight.intensity = sky.hemiI;
+    // M15-A: the planet sun casts real shadows (1024 map, 45-unit
+    // ortho frustum around the player, bias + normalBias against acne
+    // on the terrain). Foot light colour + intensity per planet.
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.left = -45;
+    sunLight.shadow.camera.right = 45;
+    sunLight.shadow.camera.top = 45;
+    sunLight.shadow.camera.bottom = -45;
+    sunLight.shadow.camera.near = 5;
+    sunLight.shadow.camera.far = 200;
+    sunLight.shadow.bias = -0.0008;
+    sunLight.shadow.normalBias = 0.02;
+    const fl = FOOT_LIGHTS[planetId] || FOOT_LIGHTS.nexus;
+    footLight.color.setHex(fl.color);
+    footLight.intensity = fl.intensity;
+    activePlanetId = planetId;
     moveForward = moveBackward = moveLeft = moveRight = false;
 
     const builder = ZONE_BUILDERS[planetId];
@@ -511,6 +620,16 @@ export function createPlanetView(renderer) {
       zoneGroup = builder(zone.id, t);
       scene.add(zoneGroup);
       activeZoneId = zone.id;
+      // M15-A: zone props cast and receive shadows (MeshStandardMaterial
+      // only, never transparent, so glow / glass never throws a blob).
+      zoneGroup.traverse((o) => {
+        if (!o.isMesh || !o.material) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        if (mats.some((m) => m.isMeshStandardMaterial) && !mats.some((m) => m.transparent)) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
       // M12e: place the zone NPC, if this zone has one.
       if (npc) npc.setZone(planetId, zone.id, (x, z) => (t.groundHeight || t.heightAt)(x, z), scene);
       // Hide the placeholder ball, lift the black hole into the sky.
@@ -537,6 +656,7 @@ export function createPlanetView(renderer) {
       pitch = TPS.pitch;
       targetPitch = TPS.pitch;
       snapCamera();
+      snapTilt(); // M15-A: suit starts at the spawn slope, not lerped in
     } else {
       clearZone();
       if (npc) npc.setZone(planetId, zone.id, () => 0, scene);

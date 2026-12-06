@@ -21,8 +21,12 @@ export const PLANETS = [
   // |pos| above 200 so the landing endpoint (0.9 x pos, i.e. 0.1 x
   // |pos| from the planet center) stays outside the radius 17 flight
   // sphere, and keep at least 34 units from every other planet.
+  // M16-1: Letterverse moved [125,10,-160] to [155,14,-130] so its
+  // gold ball is fully out of frame in the Donutopia approach shot
+  // and at spawn (|pos| 202.8, 94.8 u from Donutopia, unchanged
+  // landing clearance 3.3 u).
   { id: 'toon', name: 'Toonworld', color: 0xffb020, desc: 'A playful cartoon world of mushroom villages, round trees and rainbow bridges.', status: 'Available', pos: [-125, 10, -160] },
-  { id: 'letter', name: 'Letterverse', color: 0xd9a441, desc: 'A surreal world built from giant letters. A stone A the size of a building watches over fields of carved glyphs.', status: 'Available', pos: [125, 10, -160] },
+  { id: 'letter', name: 'Letterverse', color: 0xd9a441, desc: 'A surreal world built from giant letters. A stone A the size of a building watches over fields of carved glyphs.', status: 'Available', pos: [155, 14, -130] },
   { id: 'astra', name: 'Astra Anime', color: 0xff8fb3, desc: 'A future expansion: pagoda spires under falling sakura petals. Landing window not open yet.', status: 'Locked', pos: [-15, 30, -285] },
 ];
 
@@ -38,11 +42,51 @@ export function createFlightView(renderer, hud) {
   const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 2000);
   camera.position.set(0, 4, 14);
 
-  scene.add(new THREE.AmbientLight(0x445566, 0.9));
-  const sun = new THREE.DirectionalLight(0xfff2dd, 1.1);
-  sun.position.set(80, 120, 60);
+  // M17-1: ambient lowered 0.55 to 0.45 so the ship shadow on the
+  // donut reads darker against the lit gold rim (lit-vs-shadow
+  // contrast rises as ambient+fill fall against a stronger sun).
+  scene.add(new THREE.AmbientLight(0x445566, 0.45));
+  // M16-1: sun moved up-left-front (-60,130,70) and raised 1.1 to
+  // 1.7. From the old (80,120,60) the ship shadow fell down-left
+  // onto the dark chocolate segment of the donut; from up-left it
+  // falls down and slightly right onto the bright gold lower rim,
+  // where a dark ship shape reads. Same direction is used in
+  // update() below, where the sun follows the ship.
+  // M16-1 ronde 2: arah di atas SALAH buat bayangan di donat.
+  // Hitungan: sumbu donat A = normalisasi(origin - donut) kira-kira
+  // (-0,41, 0,04, 0,91); cahaya harus datang hampir sepanjang A
+  // supaya bayangan kapal jatuh di cincin (jarak in-plane di bidang
+  // donat = 37 * tan(acos(|L.A|))). Dengan (-60,130,70), |L.A| cuma
+  // 0,59, bayangan melesat 51 u melewati cincin (radius luar 17,35),
+  // jadi tidak ada bayangan di donat sama sekali di shot m16b.
+  // Arah baru (-57,54,128) sejajar A + naik 0,36: |L.A| 0,95,
+  // bayangan jatuh 12,7 u lurus ke bawah dari posisi kapal, yaitu
+  // 11,3 u di bawah pusat donat, di atas rim emas bawah, bersih dari
+  // glow mesin. Sisi kamera kapal dan muka donat tetap kena cahaya
+  // (0,95 dan 0,85), jadi keduanya tetap terang.
+  // M17-1: sun raised 1.7 to 2.2 and shadow map 1024 to 2048 so the
+  // ship shadow is darker and its silhouette edge crisper; direction
+  // (-57,54,128) unchanged from M16-1.
+  const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
+  sun.position.set(-57, 54, 128);
+  // M15-A: the flight sun casts real shadows (self-shadow on the ship
+  // plus the ship shadow on a planet during a close approach). The sun
+  // follows the ship each frame in update(), so the shadow frustum
+  // stays near the ship.
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -55;
+  sun.shadow.camera.right = 55;
+  sun.shadow.camera.top = 55;
+  sun.shadow.camera.bottom = -55;
+  sun.shadow.camera.near = 10;
+  sun.shadow.camera.far = 400;
+  sun.shadow.bias = -0.0005;
   scene.add(sun);
-  const fill = new THREE.PointLight(0x55d9e8, 0.8, 300);
+  scene.add(sun.target);
+  // M17-1: fill lowered 0.55 to 0.45, same reason as the ambient:
+  // light that lands in the shadowed area must stay low.
+  const fill = new THREE.PointLight(0x55d9e8, 0.45, 300);
   fill.position.set(-40, 20, -60);
   scene.add(fill);
 
@@ -99,10 +143,26 @@ export function createFlightView(renderer, hud) {
     scene.add(group);
     planetMeshes.push({ def: p, mesh: group });
   }
+  // M15-A: planet shapes receive shadows (MeshStandardMaterial only,
+  // so emissive / MeshBasicMaterial parts never go black).
+  for (const pm of planetMeshes) {
+    pm.mesh.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (mats.some((m) => m.isMeshStandardMaterial)) o.receiveShadow = true;
+    });
+  }
 
   // The player's ship, reused from the menu builder.
   const ship = makeShip();
   scene.add(ship);
+  // M15-A: the ship casts shadows; skip transparent parts (engine
+  // glow sprites, plume) so they do not throw solid blobs.
+  ship.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (!mats.some((m) => m.transparent)) o.castShadow = true;
+  });
   const shipLight = new THREE.PointLight(0x88bbff, 1.2, 40);
   scene.add(shipLight);
   const engineGlows = [];
@@ -148,6 +208,12 @@ export function createFlightView(renderer, hud) {
   let hintShown = false;
   let lastTarget = ''; // M12-hud: cached side-panel text, DOM written only on change
   let lastShip = '';
+  // M15-D: right flight panels hide while a big planet disc covers
+  // the right edge (spawn framing: Letterverse fills the right edge
+  // and would pass behind the panels). They come back once every
+  // disc is a clear 24 px away from the panel strip, so they do not
+  // flicker at the boundary.
+  let panelsHidden = false;
   const keys = {};
   let dragging = false, lastX = 0, lastY = 0;
 
@@ -239,10 +305,26 @@ export function createFlightView(renderer, hud) {
     ship.rotation.y = yaw;
     ship.rotation.x = pitch;
     ship.rotation.z = roll;
-    const glowScale = (boosting ? 2.6 : 1.3) + Math.sin(t * 6) * 0.25 + speed / MAX_SPEED * 0.5;
-    for (const g of engineGlows) g.scale.set(glowScale, glowScale, 1);
+    // M17-1: engine glow shrunk so it stops covering the ship shadow
+    // on the donut during boost. Boost scale 2.6 to 1.8, cruise 1.3
+    // to 1.1, and opacity drops while boosting (0.95 to 0.6) so the
+    // additive wash over the shadow area thins out. Only the flight
+    // ship is touched: menu has its own ship instance and its own
+    // glow loop, and this update() runs in the flight scene only.
+    const glowScale = (boosting ? 1.8 : 1.1) + Math.sin(t * 6) * 0.25 + speed / MAX_SPEED * 0.5;
+    for (const g of engineGlows) {
+      g.scale.set(glowScale, glowScale, 1);
+      if (g.material) g.material.opacity = boosting ? 0.6 : 0.9;
+    }
     shipLight.position.copy(ship.position).add(new THREE.Vector3(4, 3, 8));
     fill.position.copy(ship.position).add(new THREE.Vector3(-30, 15, -40));
+    // M16-1: the sun follows the ship so its shadow frustum stays
+    // near the ship (direction (-57,54,128), 150 units out; see the
+    // sun setup above for why this direction was chosen).
+    tmpP.set(-57, 54, 128).normalize().multiplyScalar(150).add(ship.position);
+    sun.position.copy(tmpP);
+    sun.target.position.copy(ship.position);
+    sun.target.updateMatrixWorld();
 
     // M12-flight (NACRE framing): camera pulled back to 20 (22 on boost)
     // with a narrower 44 deg FOV, so the ship reads small at centre-left
@@ -318,6 +400,32 @@ export function createFlightView(renderer, hud) {
       marker.el.style.top = ((-tmpP.y * 0.5 + 0.5) * window.innerHeight + (i - 1) * 26) + 'px';
       marker.dist.textContent = d + ' u';
     }
+    // M15-D: hide the right panels while a planet disc overlaps
+    // their strip. The disc is the planet sphere (radius 17) plus
+    // its features (letter A, glyph cubes), so radius 22. The strip
+    // is the two right panels: left edge innerWidth - 198 (right 12
+    // + total width 186), y 40..330 with margin around the panels
+    // (top 56, bottom ~272). A disc fully past the right screen edge
+    // cannot cover the panels, so it is skipped. Hide as soon as a
+    // disc reaches 4 px past the strip, show again only when every
+    // disc is 24 px clear of it.
+    const panelLeft = window.innerWidth - 198;
+    const discScale = (window.innerHeight / 2) / Math.tan(camera.fov * Math.PI / 360);
+    let worstReach = -Infinity;
+    for (let i = 0; i < planetMeshes.length; i++) {
+      tmpP.copy(planetMeshes[i].mesh.position).project(camera);
+      if (tmpP.z > 1) continue;
+      const cx = (tmpP.x * 0.5 + 0.5) * window.innerWidth;
+      const cy = (-tmpP.y * 0.5 + 0.5) * window.innerHeight;
+      const dist = planetMeshes[i].mesh.position.distanceTo(ship.position);
+      const r = (22 / dist) * discScale;
+      if (cx - r >= window.innerWidth) continue;
+      if (cy + r <= 40 || cy - r >= 330) continue;
+      worstReach = Math.max(worstReach, cx + r - panelLeft);
+    }
+    if (worstReach > 4) panelsHidden = true;
+    else if (worstReach < -24) panelsHidden = false;
+    hud.root.classList.toggle('panels-hidden', panelsHidden);
     // M12-hud: slim side panels, written only when the text changes.
     // Nearest target (real distance, live) + ship systems (real
     // upgraded values + landed count). No fake vitals: oxygen and

@@ -15,6 +15,7 @@ import { createMissions } from './missions.js';
 import { createProgress } from './progress.js';
 import { createWorkshop } from './workshop.js';
 import { createNpcDialog } from './npc.js';
+import { initXp, renderXp, getXp, getPilotLevel } from './xp.js';
 import { createAudio } from './audio.js';
 import { getLevels } from './upgrades.js';
 import { getZone, markLanded, isHollowUnlocked } from './planetdata.js';
@@ -240,11 +241,32 @@ function init() {
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(window.devicePixelRatio);
+  // M14-D graphics: ACES filmic tone mapping so highlights roll off
+  // instead of clipping to flat white (the menu disk core was 38
+  // percent pure white) and blacks sit deeper; exposure 1.05 keeps
+  // mid-tones readable after the filmic curve. Explicit sRGB output
+  // (r152 default, pinned here so a vendor bump cannot wash it out).
+  // M15-A shadows: the flight sun and the planet sun now cast real
+  // shadows (see flight.js / planet.js), so the shadow map is on.
+  // One 1024 map per active scene, one casting light each.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.appendChild(renderer.domElement);
 
   menuView = createMenuScene();
   planetView = createPlanetView(renderer);
   planetView.setSensitivity(settings.sensitivity);
+  // M14-A: XP system owns the HUD XP lines (foot + flight).
+  initXp({
+    toasts: document.getElementById('scanToasts'),
+    footXpFill: document.getElementById('footXpFill'),
+    footXpVal: document.getElementById('footXpVal'),
+    footXpLine: document.getElementById('footXpLine'),
+    hudXp: document.getElementById('hudXp'),
+  });
   scanner = createScanner(planetView, {
     labels: document.getElementById('scanLabels'),
     flash: document.getElementById('scanFlash'),
@@ -294,6 +316,8 @@ function init() {
     missionNum: document.getElementById('footMissionNum'),
     missionTitle: document.getElementById('footMissionTitle'),
     missionDesc: document.getElementById('footMissionDesc'),
+    objective: document.getElementById('footObjective'),
+    objectiveLbl: document.getElementById('footObjectiveLbl'),
     flightMission: document.getElementById('hudMission'),
     // M12-hud: slim flight mission panel (left edge).
     flightMissionNum2: document.getElementById('hudMissionNum2'),
@@ -320,19 +344,25 @@ function init() {
   // M12e: interactive NPC dialog (ZORP on Nexus Prime, PIP on
   // Donutopia). Talk key is G; the planet view places the NPC mesh
   // and feeds the controller the player position each frame.
+  // M14-A: the controller also gets the scanner (side missions and
+  // trades spend and grant real inventory items) plus the toast and
+  // log panels for its Discovery Log events.
   npc = createNpcDialog({
     panel: document.getElementById('npcPanel'),
     name: document.getElementById('npcName'),
     role: document.getElementById('npcRole'),
     topic: document.getElementById('npcTopic'),
     body: document.getElementById('npcBody'),
+    actions: document.getElementById('npcActions'),
     next: document.getElementById('npcNext'),
     close: document.getElementById('npcClose'),
     prompt: document.getElementById('npcPrompt'),
     promptName: document.getElementById('npcPromptName'),
     hint: document.getElementById('footHint'),
+    toasts: document.getElementById('scanToasts'),
+    logEvents: document.getElementById('logEvents'),
     sound: sfx,
-  });
+  }, { scanner });
   planetView.setNpc(npc);
 
   // Sync resources from the loaded inventory once at boot (dt 0: no
@@ -343,6 +373,7 @@ function init() {
     scanner.update(t, dt);
     missions.update();
     progress.update(dt, scanner.getInventory());
+    renderXp();
   });
   const hud = buildHud();
   flightView = createFlightView(renderer, hud);
@@ -424,6 +455,7 @@ function init() {
   // Tiny debug handle for automated verification (state + cinematic clock).
   window.__bbh = {
     getState: () => state,
+    getRenderer: () => renderer,
     menuView,
     cinematic,
     flightView,
@@ -441,6 +473,7 @@ function init() {
     getScanRange: () => scanner.getScanRange(),
     getMissions: () => missions.getStatus(),
     getVitals: () => progress.getVitals(),
+    getXp: () => ({ xp: getXp(), level: getPilotLevel() }),
     getLanded: () => landedPlanet,
     // M9 debug handle: force a UFO flyover immediately (natural spawns
     // still run on their own timer without this).

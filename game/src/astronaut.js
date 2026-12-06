@@ -75,11 +75,12 @@ export function createAstronaut() {
   const rig = new THREE.Group();
   root.add(rig);
 
-  // Soft blob shadow so the feet read as planted on the ground even
-  // though the BBH renderer runs without shadow maps.
+  // Soft blob shadow so the feet read as planted on the ground. M15-A:
+  // the real shadow map is now the main shadow, so the blob is only a
+  // faint grounding hint (opacity 0.35 down to 0.18).
   const blob = new THREE.Mesh(
     new THREE.CircleGeometry(0.42, 24),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18, depthWrite: false })
   );
   blob.rotation.x = -Math.PI / 2;
   blob.position.y = 0.03;
@@ -241,6 +242,10 @@ export function createAstronaut() {
     },
     update(dt, speed) {
       const s = Math.max(0, speed || 0);
+      // M15-A Item 2: slope tilt published by planet.js (target root
+      // tilt). Torso + head counter-rotate against it so the upper
+      // body stays nearer upright while the boots follow the ground.
+      const st = root.userData.slopeTilt || { x: 0, z: 0 };
       state.idleT += dt;
       const targetGait = s < 0.15 ? 0 : 1;
       state.gait += (targetGait - state.gait) * Math.min(1, dt * 7);
@@ -258,8 +263,12 @@ export function createAstronaut() {
       const cosP = Math.cos(p);
       legL.thigh.rotation.x = sinP * swing;
       legR.thigh.rotation.x = -sinP * swing;
-      legL.knee.rotation.x = 0.06 + Math.max(0, -sinP) * kneeBend;
-      legR.knee.rotation.x = 0.06 + Math.max(0, sinP) * kneeBend;
+      // M14b: idle knee bend 0.06 pitched each boot sole 0.06 rad off
+      // the ground (0.016 corner spread), which buried the toe up to
+      // 0.015 on the Hollowveil steepest slope. 0.02 keeps a natural
+      // slight bend while the sole stays near parallel to the ground.
+      legL.knee.rotation.x = 0.02 + Math.max(0, -sinP) * kneeBend;
+      legR.knee.rotation.x = 0.02 + Math.max(0, sinP) * kneeBend;
       legL.hip.rotation.z = 0.02;
       legR.hip.rotation.z = -0.02;
       armL.shoulder.rotation.x = -sinP * armSwing;
@@ -280,7 +289,8 @@ export function createAstronaut() {
       armR.shoulder.rotation.x -= lift * 0.85;
       armR.elbow.rotation.x -= lift * 0.27;
       armL.shoulder.rotation.x += lift * 0.15;
-      torso.rotation.x = -lift * 0.05;
+      torso.rotation.x = -lift * 0.05 - st.x * 0.55;
+      torso.rotation.z = -st.z * 0.55;
       // Bob while walking, gentle breathe while idle. M12a: the old
       // bob (-0.034) pushed the planted foot 0.034 into the ground on
       // every stride, on top of the 0.06 plaza burial. 0.012 keeps the
@@ -293,16 +303,18 @@ export function createAstronaut() {
       state.lean += (targetLean - state.lean) * Math.min(1, dt * 5);
       rig.rotation.x = state.lean;
       rig.rotation.z = cosP * 0.02 * walking;
-      // Idle: head looks around slowly, torso sways a touch.
+      // Idle: head looks around slowly, torso sways a touch. M15-A:
+      // the head counter-rotates against the slope too (added to the
+      // idle sway, never replacing it).
       if (walking < 0.2 && lift < 0.2) {
         head.rotation.y = Math.sin(state.idleT * 0.35) * 0.22;
-        head.rotation.x = Math.sin(state.idleT * 0.52) * 0.05;
+        head.rotation.x = Math.sin(state.idleT * 0.52) * 0.05 - st.x * 0.20;
         armL.shoulder.rotation.x += Math.sin(state.idleT * 1.6) * 0.02;
         armR.shoulder.rotation.x -= Math.sin(state.idleT * 1.6) * 0.02;
         torso.rotation.y = Math.sin(state.idleT * 0.22) * 0.05;
       } else {
         head.rotation.y *= 1 - Math.min(1, dt * 4);
-        head.rotation.x *= 1 - Math.min(1, dt * 4);
+        head.rotation.x += (-st.x * 0.20 - head.rotation.x) * Math.min(1, dt * 4);
         torso.rotation.y *= 1 - Math.min(1, dt * 4);
       }
     },

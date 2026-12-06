@@ -140,6 +140,7 @@ export function createTerrain(opts) {
   const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.95, metalness: 0.05,
   }));
+  ground.receiveShadow = true; // M15-A: terrain catches real shadows
   group.add(ground);
 
   // Paved plaza disc over the flat center, slightly above the ground so
@@ -151,6 +152,7 @@ export function createTerrain(opts) {
     );
     plaza.rotation.x = -Math.PI / 2;
     plaza.position.y = 0.06;
+    plaza.receiveShadow = true; // M15-A: plaza disc catches shadows
     group.add(plaza);
     // Thin glowing ring marking the plaza edge.
     const rim = new THREE.Mesh(

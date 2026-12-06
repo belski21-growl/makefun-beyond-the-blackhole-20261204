@@ -1,5 +1,6 @@
 // scan.js - M6 scanner, collect, Discovery Log, on-foot HUD.
 import { getScanRange } from './upgrades.js';
+import { awardXp } from './xp.js';
 // Design references (researched before building):
 // - No Man's Sky Scanner + Analysis Visor: F releases a fast pulse
 //   across the landscape, icons appear over targets in range with
@@ -297,13 +298,10 @@ export function createScanner(planetView, dom) {
     const d = Object.keys(discovered).length;
     dom.discCount.textContent = d + '/' + TOTAL_DISCOVERIES;
     dom.invCount.textContent = inventory.length + ' item' + (inventory.length === 1 ? '' : 's');
-    if (d < 3) {
-      dom.objective.textContent = 'Scan 3 anomalies (' + d + '/3)';
-    } else if (inventory.length < 3) {
-      dom.objective.textContent = 'Collect 3 items (' + inventory.length + '/3)';
-    } else {
-      dom.objective.textContent = 'Discover all 9 wonders (' + d + '/9)';
-    }
+    // M14-C: the OBJECTIVE row is owned by missions.js now (it shows the
+    // active mission's own objective). The old generic lines here
+    // ("Scan 3 anomalies", "Collect 3 items", "Discover all 9 wonders")
+    // never matched the active mission, so they are gone.
   }
 
   function toast(text, kind) {
@@ -380,8 +378,22 @@ export function createScanner(planetView, dom) {
     const lbl = labelEls[t.id];
     if (lbl) lbl.querySelector('.scan-label-name').textContent = t.name;
     spawnItem(t);
+    // M14-A: a first discovery pays XP. Quiet (no toast), the HUD
+    // XP number is the feedback.
+    awardXp(25, 'Discovered ' + t.name);
     updateHud();
     renderLog();
+  }
+
+  // M14-A: grant a reward item straight into the inventory (mission
+  // and NPC rewards). tag keeps the entry distinct from a scanned
+  // collect, so the same item name can appear twice.
+  function grantItem(item, tag) {
+    inventory.push({ item, targetId: tag || ('reward-' + Date.now()), time: Date.now() });
+    saveJson(INV_KEY, inventory);
+    updateHud();
+    renderLog();
+    return true;
   }
 
   function tryCollect() {
@@ -407,6 +419,8 @@ export function createScanner(planetView, dom) {
       }
       toast('+1 ' + near.item, 'cyan');
       if (dom.sound) dom.sound('collect');
+      // M14-A: collecting pays XP. Quiet, the HUD XP number moves.
+      awardXp(15, 'Collected ' + near.item);
       updateHud();
       renderLog();
       return;
@@ -614,7 +628,7 @@ export function createScanner(planetView, dom) {
       collected: !!collected[t.id],
     })),
     getScanning: () => (scanning ? { id: scanning.target.id, progress: +scanning.progress.toFixed(2) } : null),
-    spendItems,
+    spendItems, grantItem,
     getScanRange: () => getScanRange(),
     getObjective: () => dom.objective.textContent,
     isLogOpen, setLogOpen,

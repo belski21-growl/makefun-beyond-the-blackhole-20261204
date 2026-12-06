@@ -141,6 +141,9 @@ export function createUfo(scene, hooks) {
   }
 
   function recordEvent() {
+    // M14-A: reload the shared list first, so NPC talk/trade events
+    // written since boot are not wiped by this UFO pass.
+    events = loadEvents();
     events.push({
       id: 'event-ufo-' + passes,
       name: 'Unidentified Craft',

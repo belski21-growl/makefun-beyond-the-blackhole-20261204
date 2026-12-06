@@ -168,29 +168,44 @@ function buildHollow() {
 
 // Toonworld: mushroom houses with white dot caps on the near-top,
 // plus a three band rainbow arc over the pole.
+// M14b: the old stems were single plain-white cylinders (1.1/1.5
+// radius, 3.6 tall) tilted 0.25 rad, which read as floating white
+// boxes under the caps. Now each stem is slimmer and taller (4.6),
+// two-tone warm cream (darker shaded foot, lighter top) with a collar
+// ring under the cap, and the lean is halved to 0.12 rad so the stem
+// base stays planted on the sphere.
 function buildToon() {
   const g = new THREE.Group();
-  const stemMat = std(0xfff6e8, { roughness: 0.6, emissiveIntensity: 0.2 });
+  const stemFootMat = std(0xe8c88f, { roughness: 0.6, emissiveIntensity: 0.2 });
+  const stemMat = std(0xf6e0b0, { roughness: 0.6, emissiveIntensity: 0.2 });
   const capMat = std(0xff4d6d, { roughness: 0.5, emissiveIntensity: 0.3 });
   const dotMat = std(0xffffff, { roughness: 0.5, emissiveIntensity: 0.3 });
   const spots = [[-7, 7, 12, 1], [8, 6, 11, 1.25], [0, 10, 7, 0.85]];
   for (const [x, y, z, s] of spots) {
     const mush = new THREE.Group();
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(1.1 * s, 1.5 * s, 3.6 * s, 12), stemMat);
-    stem.position.y = 1.8 * s;
+    // Two-tone stem: darker warm foot shading into a lighter cream
+    // top, so the stem has depth instead of one flat white block.
+    const stemFoot = new THREE.Mesh(new THREE.CylinderGeometry(1.0 * s, 1.25 * s, 1.8 * s, 12), stemFootMat);
+    stemFoot.position.y = 0.9 * s;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.8 * s, 1.05 * s, 2.8 * s, 12), stemMat);
+    stem.position.y = 3.2 * s;
+    // Collar ring where the stem meets the cap.
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(1.0 * s, 0.18 * s, 8, 20), stemFootMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = 4.5 * s;
     const cap = new THREE.Mesh(new THREE.SphereGeometry(3.1 * s, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), capMat);
     cap.scale.y = 0.72;
-    cap.position.y = 3.6 * s;
-    mush.add(stem, cap);
+    cap.position.y = 4.6 * s;
+    mush.add(stemFoot, stem, collar, cap);
     const rng = mulberry32(9101 + Math.round(x * 10));
     for (let i = 0; i < 4; i++) {
       const d = new THREE.Mesh(new THREE.SphereGeometry(0.45 * s, 8, 8), dotMat);
       const a = rng() * Math.PI * 2;
-      d.position.set(Math.cos(a) * 1.9 * s, 3.6 * s + 1.4 * s + rng() * 0.7 * s, Math.sin(a) * 1.9 * s);
+      d.position.set(Math.cos(a) * 1.9 * s, 4.6 * s + 1.4 * s + rng() * 0.7 * s, Math.sin(a) * 1.9 * s);
       mush.add(d);
     }
     mush.position.set(x, y, z);
-    mush.rotation.x = -0.25;
+    mush.rotation.x = -0.12;
     g.add(mush);
   }
   // Rainbow: three thin arcs over the top of the sphere.
@@ -268,43 +283,119 @@ function buildAstra() {
   return g;
 }
 
-// Nexus Prime: spaceport city on the top hemisphere (towers with lit
-// window strips) plus a silver station ring facing the ship.
+// Nexus Prime: spaceport city on the top hemisphere. M14b: the old
+// build used six identical flat boxes with a window strip, which read
+// as gray slabs from flight. Now the towers are tapered cylinders with
+// varied height, width and color, a glowing window band, and one of
+// three roofs (dome, spire cone with a red tip, ring plus cap), plus
+// one tall central spire with glowing rings and a gold crown beacon
+// as the iconic peak. The station ring is bigger (radius 21, tube
+// 1.0), brighter, with a cyan rim light, six dock modules and running
+// lights. All tall features sit at least 35 deg off the approach axis
+// (local +Z faces the ship), clear of the landing endpoint.
 function buildNexus() {
   const g = new THREE.Group();
   const rng = mulberry32(4101);
-  const towerCols = [0x9fb4c8, 0x7d94a8, 0xb8c8d8];
+  const towerCols = [0x9fb4c8, 0x7d94a8, 0xb8c8d8, 0xc8b89a];
   const winCols = [0x55d9e8, 0xffc857, 0x7be495];
-  for (let i = 0; i < 6; i++) {
-    const h = 5 + rng() * 5;
-    const w = 2.2 + rng() * 1.4;
-    const t = box(w, h, w, std(towerCols[i % 3], { roughness: 0.4, metalness: 0.35, emissiveIntensity: 0.12 }));
-    const ang = 0.6 + i * 0.85;
-    const rad = 11 + rng() * 3;
-    t.position.set(Math.cos(ang) * rad, 11 + h / 2, Math.sin(ang) * rad * 0.6 - 2);
-    t.rotation.y = rng() * 1.5;
+  for (let i = 0; i < 8; i++) {
+    const h = 6 + rng() * 9;
+    const w = 2.0 + rng() * 1.8;
+    const ang = 0.5 + i * 0.78;
+    const rad = 10 + rng() * 4;
+    const x = Math.cos(ang) * rad, z = Math.sin(ang) * rad * 0.6 - 2;
+    const col = towerCols[i % towerCols.length];
+    const win = winCols[i % winCols.length];
+    const t = new THREE.Group();
+    // Tapered body: wider base, slimmer top, never a plain box.
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(w * 0.72, w, h, 12),
+      std(col, { roughness: 0.4, metalness: 0.35, emissiveIntensity: 0.12 }));
+    body.position.y = h / 2;
+    t.add(body);
+    // Lit window band partway up.
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(w * 0.76, w * 0.76, 0.45, 12),
+      std(win, { roughness: 0.3, emissiveIntensity: 0.9 }));
+    band.position.y = h * (0.55 + rng() * 0.2);
+    t.add(band);
+    // Roof: dome, spire cone with a glowing tip, or ring plus cap.
+    const style = i % 3;
+    if (style === 0) {
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(w * 0.8, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+        std(win, { roughness: 0.4, metalness: 0.3, emissiveIntensity: 0.5 }));
+      dome.position.y = h;
+      t.add(dome);
+    } else if (style === 1) {
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(w * 0.5, h * 0.45, 10),
+        std(col, { roughness: 0.4, metalness: 0.35, emissiveIntensity: 0.15 }));
+      spire.position.y = h + h * 0.225;
+      t.add(spire);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8),
+        std(0xff5a5a, { roughness: 0.4, emissiveIntensity: 0.9 }));
+      tip.position.y = h + h * 0.45 + 0.3;
+      t.add(tip);
+    } else {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(w * 0.7, 0.28, 8, 24),
+        std(win, { roughness: 0.35, emissiveIntensity: 0.7 }));
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = h + 0.3;
+      t.add(ring);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.35, w * 0.5, 1.0, 10),
+        std(col, { roughness: 0.4, metalness: 0.35 }));
+      cap.position.y = h + 0.7;
+      t.add(cap);
+    }
+    t.position.set(x, 11, z);
     g.add(t);
-    const win = box(w * 0.7, h * 0.55, 0.25,
-      std(winCols[i % 3], { roughness: 0.3, emissiveIntensity: 0.8 }));
-    win.position.set(t.position.x, t.position.y, t.position.z + w / 2 + 0.1);
-    win.rotation.y = t.rotation.y;
-    g.add(win);
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8),
-      std(0xff5a5a, { roughness: 0.4, emissiveIntensity: 0.9 }));
-    tip.position.set(t.position.x, t.position.y + h / 2 + 0.5, t.position.z);
-    g.add(tip);
   }
-  // Station ring, silver, facing the incoming ship.
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(19.5, 0.7, 10, 64),
+  // Central spire: the iconic peak, taller than every tower, slim
+  // tapered shaft with two glowing cyan rings and a gold crown beacon.
+  // At local (-11, 10, -9) it sits well off the approach axis.
+  const spire = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.8, 17, 12),
     std(0xc8d4e0, { roughness: 0.35, metalness: 0.5, emissiveIntensity: 0.2 }));
+  shaft.position.y = 8.5;
+  spire.add(shaft);
+  for (const ry of [6, 12]) {
+    const r = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.22, 8, 28),
+      std(0x55d9e8, { roughness: 0.3, emissiveIntensity: 0.9 }));
+    r.rotation.x = Math.PI / 2;
+    r.position.y = ry;
+    spire.add(r);
+  }
+  const crown = new THREE.Mesh(new THREE.ConeGeometry(1.8, 4.5, 12),
+    std(0x55d9e8, { roughness: 0.3, metalness: 0.4, emissiveIntensity: 0.6 }));
+  crown.position.y = 19.2;
+  spire.add(crown);
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.6, 10, 10),
+    std(0xffc857, { roughness: 0.3, emissiveIntensity: 1.0 }));
+  beacon.position.y = 22;
+  spire.add(beacon);
+  spire.position.set(-11, 10, -9);
+  g.add(spire);
+  // Station ring, silver, facing the incoming ship: bigger and
+  // brighter than before, with a cyan rim light, six dock modules
+  // and alternating running lights around the rim.
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(21, 1.0, 12, 72),
+    std(0xd8e4f0, { roughness: 0.3, metalness: 0.55, emissiveIntensity: 0.35 }));
   g.add(ring);
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2 + 0.4;
-    const dock = box(2.2, 1.2, 1.2, std(0xffc857, { roughness: 0.4, emissiveIntensity: 0.5 }));
-    dock.position.set(Math.cos(a) * 19.5, Math.sin(a) * 19.5, 0);
+  const rimGlow = new THREE.Mesh(
+    new THREE.TorusGeometry(21, 0.3, 8, 72),
+    std(0x55d9e8, { roughness: 0.3, emissiveIntensity: 1.0 }));
+  rimGlow.position.z = 0.9;
+  g.add(rimGlow);
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3 + 0.25;
+    const dock = box(2.6, 1.4, 1.4, std(0xffc857, { roughness: 0.4, emissiveIntensity: 0.6 }));
+    dock.position.set(Math.cos(a) * 21, Math.sin(a) * 21, 0);
     dock.rotation.z = a;
     g.add(dock);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.4, 8, 8),
+      std(i % 2 ? 0x55d9e8 : 0xff5a5a, { roughness: 0.3, emissiveIntensity: 1.0 }));
+    lamp.position.set(Math.cos(a + 0.3) * 21, Math.sin(a + 0.3) * 21, 0.6);
+    g.add(lamp);
   }
   return g;
 }

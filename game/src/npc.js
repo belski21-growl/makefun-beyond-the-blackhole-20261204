@@ -14,6 +14,8 @@
 // Tab map). NPC code never touches mission, scan, collect, planet,
 // flight or workshop logic. No em dashes anywhere.
 
+import { awardXp } from './xp.js';
+
 function std(color, opts) {
   return new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.65, metalness: 0.15 }, opts || {}));
 }
@@ -31,6 +33,9 @@ function ball(r, mat, w, h) {
 }
 
 // Floating nameplate above the NPC head, canvas texture, no network.
+// M14-C: a THREE.Sprite always faces the camera, so the name reads
+// correctly from every side. The old flat plane showed mirrored text
+// when the player walked behind the NPC.
 function nameplate(text, fg) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 112;
@@ -46,11 +51,9 @@ function nameplate(text, fg) {
   g.textBaseline = 'middle';
   g.fillText(text, 256, 60);
   const tex = new THREE.CanvasTexture(c);
-  const m = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.6, 0.57),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide })
-  );
-  return m;
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+  spr.scale.set(2.6, 0.57, 1);
+  return spr;
 }
 
 // Glowing ring on the ground under the NPC, so the player can spot
@@ -223,7 +226,188 @@ function buildPip() {
   return g;
 }
 
-export const NPC_BUILDERS = { zorp: buildZorp, pip: buildPip };
+// WISP: a small floating ghost for Hollowveil Ruined Spire. A
+// translucent lavender sheet body with a wavy hem, a pale skull face,
+// two hollow black eyes and a small dark mouth, plus a violet glow.
+// It hovers instead of walking, so its patrol floats above the fog.
+function buildWisp() {
+  const g = new THREE.Group();
+  const body = new THREE.Group();
+  g.add(body);
+  // Sheet body: a cone shell, wide at the hem, narrow at the head.
+  const sheet = new THREE.Mesh(
+    new THREE.ConeGeometry(0.55, 1.5, 16, 1, true),
+    new THREE.MeshStandardMaterial({
+      color: 0xc9b8f5, roughness: 0.4, metalness: 0.1,
+      transparent: true, opacity: 0.82, side: THREE.DoubleSide,
+      emissive: 0x4a3a8a, emissiveIntensity: 0.35,
+    })
+  );
+  sheet.position.y = 0.95;
+  body.add(sheet);
+  // Wavy hem: a short torus ring at the bottom of the sheet.
+  const hem = new THREE.Mesh(
+    new THREE.TorusGeometry(0.52, 0.07, 8, 20),
+    glow(0xb388ff, 0.9)
+  );
+  hem.rotation.x = Math.PI / 2;
+  hem.position.y = 0.25;
+  body.add(hem);
+  // Skull face: a pale sphere flattened at the back, two hollow eyes.
+  const head = new THREE.Group();
+  head.position.y = 1.85;
+  body.add(head);
+  const skull = ball(0.34, std(0xe8e4f5, { roughness: 0.35 }), 18, 14);
+  skull.scale.set(1, 1.1, 0.95);
+  head.add(skull);
+  for (const s of [-1, 1]) {
+    const eye = ball(0.09, glow(0x12081e, 1), 10, 8);
+    eye.position.set(s * 0.13, 0.05, 0.28);
+    head.add(eye);
+    // Violet glint inside the hollow eye.
+    const glint = ball(0.035, glow(0xb388ff, 1), 8, 6);
+    glint.position.set(s * 0.13, 0.05, 0.35);
+    head.add(glint);
+  }
+  // Small dark mouth, an oval.
+  const mouth = ball(0.08, glow(0x12081e, 1), 10, 8);
+  mouth.scale.set(1, 1.4, 0.5);
+  mouth.position.set(0, -0.16, 0.3);
+  head.add(mouth);
+  // Two little waving arms of sheet.
+  for (const s of [-1, 1]) {
+    const arm = cyl(0.05, 0.07, 0.45, std(0xc9b8f5, { roughness: 0.4, transparent: true, opacity: 0.8 }), 8);
+    arm.position.set(s * 0.5, 1.15, 0.1);
+    arm.rotation.z = s * 0.9;
+    body.add(arm);
+  }
+  const glowLight = new THREE.PointLight(0xb388ff, 0.8, 8);
+  glowLight.position.set(0, 1.4, 0);
+  body.add(glowLight);
+  const plate = nameplate('WISP', '#b388ff');
+  plate.position.y = 2.7;
+  g.add(plate);
+  g.add(groundRing(0xb388ff));
+  g.userData.tick = (t) => {
+    // M15-C: bob base 0.55 to 0.45, with hover 0.7 to 0.35 above. The
+    // skull top sat about 3.5 m over the ground, and with the camera
+    // pitched down at a close target that put the head past the top
+    // edge of the frame (see planet.js lookAtPoint). The ghost now
+    // tops out near 3.2 m, head whole in frame from 3 m, hem still
+    // about 0.8 m clear of the ground, so it still reads as floating.
+    body.position.y = 0.45 + 0.18 * Math.sin(t * 1.3);
+    head.rotation.y = 0.5 * Math.sin(t * 0.4 + 1);
+    glowLight.intensity = 0.6 + 0.3 * Math.sin(t * 1.8);
+  };
+  return g;
+}
+
+// MIRA: a chibi anime character for the Astra Anime teaser. Big head,
+// pink twin-tail hair, huge bright eyes, a small red and white dress
+// and a sakura petal in one hand. Bright colours, no dark edges.
+function buildMira() {
+  const g = new THREE.Group();
+  const body = new THREE.Group();
+  g.add(body);
+  // Dress: a short red cone with a white collar.
+  const dress = cyl(0.22, 0.48, 0.85, std(0xe8455a, { roughness: 0.5 }), 16);
+  dress.position.y = 0.55;
+  body.add(dress);
+  const collar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.24, 0.05, 8, 20),
+    glow(0xffffff, 1)
+  );
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 0.98;
+  body.add(collar);
+  // Little legs and shoes.
+  for (const s of [-1, 1]) {
+    const leg = cyl(0.06, 0.06, 0.25, std(0xffe8d6, { roughness: 0.5 }), 8);
+    leg.position.set(s * 0.12, 0.12, 0);
+    body.add(leg);
+    const shoe = box(0.14, 0.08, 0.24, std(0xe8455a, { roughness: 0.4 }), 8);
+    shoe.position.set(s * 0.12, 0.04, 0.05);
+    body.add(shoe);
+  }
+  // Arms, one holding a pink sakura petal.
+  for (const s of [-1, 1]) {
+    const arm = cyl(0.05, 0.06, 0.4, std(0xffe8d6, { roughness: 0.5 }), 8);
+    arm.position.set(s * 0.38, 0.8, 0.1);
+    arm.rotation.z = s * 0.6;
+    body.add(arm);
+  }
+  const petal = ball(0.12, glow(0xff8fb3, 1), 10, 8);
+  petal.scale.set(1, 0.4, 1);
+  petal.position.set(0.55, 0.62, 0.15);
+  body.add(petal);
+  // Head group: big chibi head, pink hair, twin tails, huge eyes.
+  const head = new THREE.Group();
+  head.position.y = 1.45;
+  body.add(head);
+  const face = ball(0.42, std(0xffe8d6, { roughness: 0.4 }), 20, 16);
+  head.add(face);
+  // Hair: a pink cap over the top plus two twin tails.
+  const hair = ball(0.46, std(0xff6fa5, { roughness: 0.45 }), 18, 14);
+  hair.position.set(0, 0.14, -0.06);
+  hair.scale.set(1, 0.9, 1);
+  head.add(hair);
+  for (const s of [-1, 1]) {
+    const tail = ball(0.2, std(0xff6fa5, { roughness: 0.45 }), 12, 10);
+    tail.position.set(s * 0.5, 0.1, -0.15);
+    tail.scale.set(0.7, 1.6, 0.7);
+    tail.rotation.z = s * 0.35;
+    head.add(tail);
+    // Hair ribbon.
+    const ribbon = box(0.16, 0.08, 0.06, glow(0xffc857, 1));
+    ribbon.position.set(s * 0.44, 0.32, -0.05);
+    ribbon.rotation.z = s * 0.4;
+    head.add(ribbon);
+  }
+  // Huge anime eyes: white, iris, pupil, glint.
+  for (const s of [-1, 1]) {
+    const white = ball(0.11, glow(0xffffff, 1), 10, 8);
+    white.position.set(s * 0.16, 0.02, 0.36);
+    white.scale.set(1, 1.3, 0.5);
+    head.add(white);
+    const iris = ball(0.07, glow(0x7655d9, 1), 10, 8);
+    iris.position.set(s * 0.16, 0.0, 0.44);
+    iris.scale.set(1, 1.3, 0.4);
+    head.add(iris);
+    const pupil = ball(0.035, glow(0x10172b, 1), 8, 6);
+    pupil.position.set(s * 0.16, 0.0, 0.49);
+    head.add(pupil);
+    const glint = ball(0.02, glow(0xffffff, 1), 8, 6);
+    glint.position.set(s * 0.16 + 0.03, 0.05, 0.52);
+    head.add(glint);
+  }
+  // Small smile.
+  const smile = new THREE.Mesh(
+    new THREE.TorusGeometry(0.08, 0.015, 6, 16, Math.PI * 0.8),
+    glow(0x8a4a3a, 1)
+  );
+  smile.position.set(0, -0.14, 0.4);
+  smile.rotation.z = Math.PI + Math.PI * 0.1;
+  head.add(smile);
+  // Blush dots.
+  for (const s of [-1, 1]) {
+    const blush = ball(0.05, glow(0xff9ecb, 0.9), 8, 6);
+    blush.position.set(s * 0.3, -0.08, 0.36);
+    blush.scale.set(1, 0.6, 0.4);
+    head.add(blush);
+  }
+  const plate = nameplate('MIRA', '#ff8fb3');
+  plate.position.y = 2.5;
+  g.add(plate);
+  g.add(groundRing(0xff8fb3));
+  g.userData.tick = (t) => {
+    body.position.y = 0.05 * Math.sin(t * 2.0);
+    head.rotation.y = 0.35 * Math.sin(t * 0.5);
+    petal.rotation.y = t * 1.5;
+  };
+  return g;
+}
+
+export const NPC_BUILDERS = { zorp: buildZorp, pip: buildPip, wisp: buildWisp, mira: buildMira };
 
 // Dialog lines. Each line has a topic and one short useful paragraph.
 // No line is longer than a panel can show, and every line answers a
@@ -278,6 +462,58 @@ export const NPC_DIALOGS = {
       },
     ],
   },
+  wisp: {
+    name: 'WISP',
+    role: 'KEEPER OF THE RUINED SPIRE . HOLLOWVEIL',
+    lines: [
+      {
+        topic: 'HOLLOWVEIL',
+        text: 'Boo. Sorry, old habit. I keep the Ruined Spire. The fog never lifts here, and the tower still blinks a signal nobody can explain.',
+      },
+      {
+        topic: 'THE FIRST GATE',
+        text: 'The gate behind the fog is older than this planet. I watched it wake once, long ago. Scan it with F, then tell me what it showed you.',
+      },
+      {
+        topic: 'THE SIGNAL TOWER',
+        text: 'The Broken Signal Tower blinks in a pattern. Scan it and the pattern becomes a message. Bring it to me and I will trade you a piece of the old world.',
+      },
+      {
+        topic: 'SPORE',
+        text: 'Glow Spore grows in the fen pools. It is the only light down here that does not lie. Collect it with E, it spends well at the workshop.',
+      },
+      {
+        topic: 'A WARNING',
+        text: 'Do not stand under the broken columns when the fog turns green. The ground remembers falling. Walk, do not run, and keep your scanner ready.',
+      },
+    ],
+  },
+  mira: {
+    name: 'MIRA',
+    role: 'SAKURA GUIDE . ASTRA ANIME (COMING SOON)',
+    lines: [
+      {
+        topic: 'ASTRA ANIME',
+        text: 'Hi! I am MIRA, your guide to Astra Anime. Pagoda spires, falling sakura petals, a great sakura tree. The landing window opens in a future update, but I am already here waiting.',
+      },
+      {
+        topic: 'PAGODA SPIRES',
+        text: 'Five storeys of red roofs, one above the other, and every roof has a bell. When the wind comes through, all five bells ring at once. You will hear it from orbit.',
+      },
+      {
+        topic: 'SAKURA GARDENS',
+        text: 'The Great Sakura Tree drops pink petals all year. Catch one and keep it. Pilots say a petal from Astra brings luck on the next landing.',
+      },
+      {
+        topic: 'WHEN IT OPENS',
+        text: 'Finish the mission chain first. The gate woke for a reason, and Astra is part of that story. I will be standing under the torii gate when you arrive.',
+      },
+      {
+        topic: 'A PROMISE',
+        text: 'Bring me one Sprite Stardust when the route opens and I will trade you something no workshop sells. A guide keeps her promises, even a future one.',
+      },
+    ],
+  },
 };
 
 // Where each NPC stands. Nexus spawn is (0, 8) facing the ring, so
@@ -288,6 +524,61 @@ export const NPC_DIALOGS = {
 export const NPC_SPOTS = {
   'nexus:central': { kind: 'zorp', x: 4.5, z: 1.0, face: -0.57 },
   'donut:harbor': { kind: 'pip', x: -2.0, z: 0.0, face: -0.79 },
+  'hollow:spire': { kind: 'wisp', x: 0.0, z: 4.0, face: 2.6 },
+};
+
+// M14-A patrol loops: slow waypoint walks around each NPC home area.
+// WISP floats instead of walking (hover handled in update).
+export const NPC_PATROLS = {
+  zorp: { speed: 0.6, hover: 0, points: [[4.5, 1.0], [9.0, -4.0], [3.0, -8.0], [-2.0, 2.0]] },
+  pip: { speed: 0.6, hover: 0, points: [[-2.0, 0.0], [3.0, -5.0], [5.0, 3.0], [-5.0, 4.0]] },
+  wisp: { speed: 0.8, hover: 0.35, points: [[0.0, 4.0], [-7.0, 0.0], [3.0, -3.0], [-2.0, 7.0]] },
+  mira: { speed: 0, hover: 0, points: [[0.0, 0.0]] },
+};
+
+// M14-A side missions: one per talking NPC. check receives
+// { discoveries: [ids], inventory: [{item}] } from the scanner.
+// Reward is XP plus one real inventory item, granted on completion.
+export const SIDE_MISSIONS = {
+  zorp: {
+    id: 'side-zorp', title: 'GATE GLYPH RUN',
+    desc: 'Scan the Broken Signal Tower at Hollowveil Ruined Spire for ZORP.',
+    check: (s) => s.discoveries.includes('hollow-tower'),
+    progress: (s) => (s.discoveries.includes('hollow-tower') ? 1 : 0) + '/1',
+    rewardXp: 150, rewardItem: 'Ring Shard',
+  },
+  pip: {
+    id: 'side-pip', title: 'SUGAR RUSH',
+    desc: 'Bring PIP 2 SUGAR items from Donutopia.',
+    check: (s) => s.inventory.filter((it) => ['Frosting Shard', 'Cocoa Sample', 'Sprinkle Shard'].includes(it.item)).length >= 2,
+    progress: (s) => Math.min(2, s.inventory.filter((it) => ['Frosting Shard', 'Cocoa Sample', 'Sprinkle Shard'].includes(it.item)).length) + '/2',
+    rewardXp: 150, rewardItem: 'Holo Circuit',
+  },
+  wisp: {
+    id: 'side-wisp', title: 'ECHO OF THE SPIRE',
+    desc: 'Scan THE FIRST GATE, then report back to WISP.',
+    check: (s) => s.discoveries.includes('first-gate'),
+    progress: (s) => (s.discoveries.includes('first-gate') ? 1 : 0) + '/1',
+    rewardXp: 150, rewardItem: 'Signal Fragment',
+  },
+};
+
+// M14-A trades: give resource items, get a different resource item.
+// Each offer can be used 3 times per save (anti-farm cap). Cost is
+// spent through scanner.spendItems, the reward is a real inventory item.
+export const NPC_TRADES = {
+  zorp: [
+    { id: 'zorp-t1', label: '2 TECH for 1 Signal Fragment', cost: { tech: 2 }, getItem: 'Signal Fragment' },
+    { id: 'zorp-t2', label: '2 SUGAR for 1 Holo Circuit', cost: { sugar: 2 }, getItem: 'Holo Circuit' },
+  ],
+  pip: [
+    { id: 'pip-t1', label: '2 SUGAR for 1 Ring Shard', cost: { sugar: 2 }, getItem: 'Ring Shard' },
+    { id: 'pip-t2', label: '1 SPORE for 1 Sprinkle Shard', cost: { spore: 1 }, getItem: 'Sprinkle Shard' },
+  ],
+  wisp: [
+    { id: 'wisp-t1', label: '2 SPORE for 1 Holo Leaf', cost: { spore: 2 }, getItem: 'Holo Leaf' },
+    { id: 'wisp-t2', label: '1 TECH for 1 Glow Spore', cost: { tech: 1 }, getItem: 'Glow Spore' },
+  ],
 };
 
 const TALK_RANGE = 3.5;
@@ -296,7 +587,38 @@ const TALK_RANGE = 3.5;
 // calls update every frame with the player feet position; the main
 // key handler calls tryTalk on G. Opening, advancing and closing are
 // all plain DOM, the same pattern as the workshop and log panels.
-export function createNpcDialog(dom) {
+// M14-A: the NPC patrols a waypoint loop (frozen while talking),
+// first talk pays +10 XP and lands in the Discovery Log, the panel
+// has action buttons for one side mission and two trades per NPC,
+// and every talk, trade and side mission step writes an event into
+// the shared Discovery Log events list (bbh-events, same key and
+// markup as the UFO events in ufo.js).
+const NPC_STATE_KEY = 'bbh-npc-state';
+const EVENTS_KEY = 'bbh-events';
+const ITEM_RESOURCE = {
+  'Ring Shard': 'tech', 'Holo Circuit': 'tech', 'Holo Leaf': 'tech',
+  'Frosting Shard': 'sugar', 'Cocoa Sample': 'sugar', 'Sprinkle Shard': 'sugar',
+  'Signal Fragment': 'spore', 'Glow Spore': 'spore',
+};
+
+function loadNpcState() {
+  try {
+    const v = JSON.parse(localStorage.getItem(NPC_STATE_KEY) || 'null');
+    if (v && typeof v === 'object') {
+      return {
+        talked: Array.isArray(v.talked) ? v.talked : [],
+        sideAccepted: Array.isArray(v.sideAccepted) ? v.sideAccepted : [],
+        sideDone: Array.isArray(v.sideDone) ? v.sideDone : [],
+        trades: (v.trades && typeof v.trades === 'object') ? v.trades : {},
+      };
+    }
+  } catch (e) { /* corrupted save, start fresh */ }
+  return { talked: [], sideAccepted: [], sideDone: [], trades: {} };
+}
+
+export function createNpcDialog(dom, hooks) {
+  const hk = hooks || {};
+  const npcState = loadNpcState();
   let mesh = null;
   let spot = null;
   let kind = null;
@@ -304,6 +626,59 @@ export function createNpcDialog(dom) {
   let open = false;
   let near = false;
   let dist = Infinity;
+  let groundHeight = () => 0;
+  let patrol = null;
+  let wpIdx = 0;
+  let pauseT = 0;
+  let moving = false;
+
+  function saveNpcState() {
+    try { localStorage.setItem(NPC_STATE_KEY, JSON.stringify(npcState)); } catch (e) { /* ignore */ }
+  }
+
+  function toast(text, k) {
+    if (!dom.toasts) return;
+    const el = document.createElement('div');
+    el.className = 'scan-toast' + (k ? ' ' + k : '');
+    el.textContent = text;
+    dom.toasts.appendChild(el);
+    setTimeout(() => el.classList.add('fade'), 3000);
+    setTimeout(() => el.remove(), 3800);
+  }
+
+  // Write one entry into the shared Discovery Log EVENTS list and
+  // re-render the panel section, so a talk or trade survives a reload
+  // and shows under EVENTS when the player presses L.
+  function logEvent(name, desc) {
+    let events = [];
+    try {
+      const v = JSON.parse(localStorage.getItem(EVENTS_KEY) || '[]');
+      if (Array.isArray(v)) events = v;
+    } catch (e) { events = []; }
+    events.push({ id: 'event-npc-' + Date.now(), name, cat: 'NPC', desc, time: Date.now() });
+    try { localStorage.setItem(EVENTS_KEY, JSON.stringify(events.slice(-20))); } catch (e) { /* ignore */ }
+    if (dom.logEvents) {
+      dom.logEvents.innerHTML = events.slice().sort((a, b) => b.time - a.time).map((e) =>
+        '<div class="log-entry special">' +
+        '<div class="log-name">' + e.name + '</div>' +
+        '<div class="log-meta">DISCOVERY LOG . ' + e.cat + ' . ' + new Date(e.time).toLocaleTimeString() + '</div>' +
+        '<div class="log-desc">' + e.desc + '</div></div>'
+      ).join('');
+    }
+  }
+
+  function scannerState() {
+    if (!hk.scanner) return { discoveries: [], inventory: [] };
+    return {
+      discoveries: hk.scanner.getDiscoveries().map((d) => d.id),
+      inventory: hk.scanner.getInventory(),
+    };
+  }
+  function countResource(s, resKind) {
+    let n = 0;
+    for (const it of s.inventory) if (ITEM_RESOURCE[it.item] === resKind) n += 1;
+    return n;
+  }
 
   function render() {
     const d = NPC_DIALOGS[kind];
@@ -314,7 +689,110 @@ export function createNpcDialog(dom) {
     dom.topic.textContent = 'TOPIC ' + (lineIdx + 1) + '/' + d.lines.length + ' . ' + line.topic;
     dom.body.textContent = line.text;
     dom.next.textContent = lineIdx < d.lines.length - 1 ? 'NEXT (G)' : 'DONE (G)';
+    renderActions();
   }
+
+  // Action buttons under the dialog text: side mission accept or
+  // complete, plus the two trades. Rebuilt on every render so the
+  // labels always show live progress, affordability and uses left.
+  function renderActions() {
+    if (!dom.actions || !kind) return;
+    const s = scannerState();
+    const side = SIDE_MISSIONS[kind];
+    const trades = NPC_TRADES[kind] || [];
+    let html = '';
+    if (side) {
+      const accepted = npcState.sideAccepted.includes(side.id);
+      const done = npcState.sideDone.includes(side.id);
+      if (done) {
+        html += '<div class="npc-action-done">SIDE MISSION DONE: ' + side.title + '</div>';
+      } else if (accepted) {
+        const ready = side.check(s);
+        html += '<button class="npc-action" data-action="side-complete"' +
+          (ready ? '' : ' disabled') + '>COMPLETE: ' + side.title +
+          ' (' + side.progress(s) + ', +' + side.rewardXp + ' XP + ' + side.rewardItem + ')' +
+          (ready ? '' : ' . NOT READY YET') + '</button>';
+      } else {
+        html += '<button class="npc-action" data-action="side-accept">SIDE MISSION: ' + side.title +
+          ' . ' + side.desc + ' (+' + side.rewardXp + ' XP + ' + side.rewardItem + ')</button>';
+      }
+    }
+    for (const tr of trades) {
+      const used = npcState.trades[tr.id] || 0;
+      const left = 3 - used;
+      const afford = Object.keys(tr.cost).every((k) => countResource(s, k) >= tr.cost[k]);
+      html += '<button class="npc-action" data-action="trade" data-trade="' + tr.id + '"' +
+        (left <= 0 || !afford ? ' disabled' : '') + '>TRADE: ' + tr.label +
+        ' (+20 XP)' + (left <= 0 ? ' . USED UP' : afford ? ' . ' + left + ' LEFT' : ' . NOT ENOUGH') + '</button>';
+    }
+    dom.actions.innerHTML = html;
+    dom.actions.querySelectorAll('.npc-action').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.getAttribute('data-action');
+        if (action === 'side-accept') acceptSide();
+        else if (action === 'side-complete') completeSide();
+        else if (action === 'trade') doTrade(btn.getAttribute('data-trade'));
+      });
+    });
+  }
+
+  function acceptSide() {
+    const side = SIDE_MISSIONS[kind];
+    if (!side || npcState.sideAccepted.includes(side.id)) return;
+    npcState.sideAccepted.push(side.id);
+    saveNpcState();
+    logEvent('Side mission: ' + side.title, NPC_DIALOGS[kind].name + ' asked for help. ' + side.desc);
+    toast('SIDE MISSION ACCEPTED: ' + side.title, 'cyan');
+    if (dom.sound) dom.sound('mission');
+    renderActions();
+  }
+
+  function completeSide() {
+    const side = SIDE_MISSIONS[kind];
+    if (!side || !npcState.sideAccepted.includes(side.id) || npcState.sideDone.includes(side.id)) return;
+    const s = scannerState();
+    if (!side.check(s)) {
+      toast('Not ready yet: ' + side.title + ' (' + side.progress(s) + ').', 'gold');
+      return;
+    }
+    npcState.sideDone.push(side.id);
+    saveNpcState();
+    awardXp(side.rewardXp, 'Side mission ' + side.title + ' complete', { toast: true });
+    if (hk.scanner && hk.scanner.grantItem) hk.scanner.grantItem(side.rewardItem, 'reward-' + side.id);
+    logEvent('Side mission complete: ' + side.title, NPC_DIALOGS[kind].name + ' paid +' + side.rewardXp + ' XP and 1 ' + side.rewardItem + '.');
+    toast('SIDE MISSION COMPLETE: ' + side.title + ' . Reward: +1 ' + side.rewardItem, 'gold');
+    if (dom.sound) dom.sound('mission');
+    renderActions();
+  }
+
+  function doTrade(tradeId) {
+    const trades = NPC_TRADES[kind] || [];
+    const tr = trades.find((t) => t.id === tradeId);
+    if (!tr) return;
+    const used = npcState.trades[tr.id] || 0;
+    if (used >= 3) {
+      toast('That trade is used up.', 'gold');
+      return;
+    }
+    const s = scannerState();
+    if (!Object.keys(tr.cost).every((k) => countResource(s, k) >= tr.cost[k])) {
+      toast('Not enough resources for that trade.', 'gold');
+      return;
+    }
+    if (!hk.scanner || !hk.scanner.spendItems(tr.cost)) {
+      toast('Could not spend resources for that trade.', 'gold');
+      return;
+    }
+    if (hk.scanner.grantItem) hk.scanner.grantItem(tr.getItem, 'trade-' + tr.id);
+    npcState.trades[tr.id] = used + 1;
+    saveNpcState();
+    awardXp(20, 'Trade with ' + NPC_DIALOGS[kind].name, { toast: true });
+    logEvent('Trade with ' + NPC_DIALOGS[kind].name, 'Traded ' + tr.label + ' . +20 XP.');
+    toast('TRADE DONE: +1 ' + tr.getItem, 'cyan');
+    if (dom.sound) dom.sound('purchase');
+    renderActions();
+  }
+
   function setOpen(v) {
     open = !!v;
     dom.panel.classList.toggle('hidden', !open);
@@ -322,6 +800,13 @@ export function createNpcDialog(dom) {
       lineIdx = 0;
       render();
       if (dom.sound) dom.sound('dialog');
+      // M14-A: first talk with an NPC pays +10 XP and lands in the log.
+      if (!npcState.talked.includes(kind)) {
+        npcState.talked.push(kind);
+        saveNpcState();
+        awardXp(10, 'First talk with ' + NPC_DIALOGS[kind].name, { toast: true });
+        logEvent('Met ' + NPC_DIALOGS[kind].name, 'Talked with ' + NPC_DIALOGS[kind].name + ' (' + NPC_DIALOGS[kind].role + '). First talk: +10 XP.');
+      }
     }
     if (dom.hint) dom.hint.style.visibility = open ? 'hidden' : '';
   }
@@ -347,7 +832,7 @@ export function createNpcDialog(dom) {
   // Called by the planet view when a zone loads. groundHeight places
   // the mesh on the visible surface; scene owns the mesh until the
   // next setZone call removes it.
-  function setZone(planetId, zoneId, groundHeight, scene) {
+  function setZone(planetId, zoneId, gh, scene) {
     if (mesh) {
       scene.remove(mesh);
       mesh.traverse((o) => {
@@ -364,22 +849,63 @@ export function createNpcDialog(dom) {
     kind = spot ? spot.kind : null;
     near = false;
     dist = Infinity;
+    patrol = null;
+    wpIdx = 0;
+    pauseT = 0;
+    moving = false;
+    groundHeight = typeof gh === 'function' ? gh : () => 0;
     if (dom.prompt) dom.prompt.classList.add('hidden');
     if (!spot) return null;
     mesh = NPC_BUILDERS[spot.kind]();
     mesh.position.set(spot.x, groundHeight(spot.x, spot.z), spot.z);
     mesh.rotation.y = spot.face;
     scene.add(mesh);
+    // M14-A patrol: waypoint loop around the home area.
+    const p = NPC_PATROLS[spot.kind];
+    if (p && p.points.length > 1) {
+      patrol = { speed: p.speed, hover: p.hover, points: p.points };
+      wpIdx = 1;
+      pauseT = 2.0;
+    }
     return mesh;
   }
   function update(t, dt, playerFeet) {
     if (mesh && mesh.userData.tick) mesh.userData.tick(t, dt);
+    // M14-A patrol: walk slowly to the next waypoint, pause and look
+    // around, then walk on. Frozen while the dialog is open, so the
+    // NPC never walks away mid-conversation.
+    if (mesh && patrol && !open) {
+      if (pauseT > 0) {
+        pauseT -= dt;
+        moving = false;
+      } else {
+        const wp = patrol.points[wpIdx];
+        const dx = wp[0] - mesh.position.x;
+        const dz = wp[1] - mesh.position.z;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        if (d < 0.15) {
+          wpIdx = (wpIdx + 1) % patrol.points.length;
+          pauseT = 2.5;
+          moving = false;
+        } else {
+          const step = Math.min(d, patrol.speed * dt);
+          mesh.position.x += (dx / d) * step;
+          mesh.position.z += (dz / d) * step;
+          mesh.rotation.y = Math.atan2(dx, dz);
+          moving = true;
+        }
+      }
+      const gy = groundHeight(mesh.position.x, mesh.position.z);
+      mesh.position.y = gy + patrol.hover;
+    }
     if (!spot || !playerFeet) {
       near = false;
       return;
     }
-    const dx = playerFeet.x - spot.x;
-    const dz = playerFeet.z - spot.z;
+    const px = mesh ? mesh.position.x : spot.x;
+    const pz = mesh ? mesh.position.z : spot.z;
+    const dx = playerFeet.x - px;
+    const dz = playerFeet.z - pz;
     dist = Math.sqrt(dx * dx + dz * dz);
     near = dist <= TALK_RANGE;
     if (dom.prompt) {
@@ -392,15 +918,27 @@ export function createNpcDialog(dom) {
     }
   }
   function getStatus() {
+    const side = kind ? SIDE_MISSIONS[kind] : null;
+    const s = scannerState();
     return {
       npc: kind ? NPC_DIALOGS[kind].name : null,
       kind,
       spot: spot ? { x: spot.x, z: spot.z } : null,
+      pos: mesh ? { x: Math.round(mesh.position.x * 100) / 100, z: Math.round(mesh.position.z * 100) / 100 } : null,
       near,
       dist: Math.round(dist * 100) / 100,
       open,
       line: open ? lineIdx + 1 : 0,
       lines: kind ? NPC_DIALOGS[kind].lines.length : 0,
+      moving,
+      waypoint: patrol ? wpIdx : null,
+      side: side ? {
+        id: side.id, accepted: npcState.sideAccepted.includes(side.id),
+        done: npcState.sideDone.includes(side.id),
+        progress: side.progress(s),
+      } : null,
+      trades: npcState.trades,
+      talked: npcState.talked.slice(),
     };
   }
 
@@ -410,5 +948,5 @@ export function createNpcDialog(dom) {
     if (e.code === 'Escape' && open) setOpen(false);
   });
 
-  return { setZone, update, tryTalk, isOpen, getStatus };
+  return { setZone, update, tryTalk, isOpen, getStatus, logEvent };
 }

@@ -11,6 +11,7 @@ import {
   UPGRADE_DEFS, getLevel, nextCost, canAfford, buy, formatCost,
   getUpgradeSummary,
 } from './upgrades.js';
+import { getPilotLevel } from './xp.js';
 
 export function createWorkshop(scanner, progress, dom) {
   let open = false;
@@ -49,7 +50,10 @@ export function createWorkshop(scanner, progress, dom) {
       const lvl = getLevel(d.id);
       const maxed = lvl >= d.costs.length;
       const cost = nextCost(d.id);
-      const afford = !maxed && canAfford(d.id, res);
+      // M14-A: buying level 2 needs Pilot Level 2. Level 1 stays open
+      // to every pilot, so the gate only bites on the second tier.
+      const levelGated = !maxed && lvl === 1 && getPilotLevel() < 2;
+      const afford = !maxed && !levelGated && canAfford(d.id, res);
       const pips = [0, 1, 2].map((i) => (i < lvl ? '●' : '○')).join(' ');
       html += '<div class="ws-row' + (maxed ? ' maxed' : '') + '">' +
         '<div class="ws-head"><span class="ws-name">' + d.name + '</span>' +
@@ -57,11 +61,12 @@ export function createWorkshop(scanner, progress, dom) {
         '<span class="ws-pips">' + pips + '</span></div>' +
         '<div class="ws-desc">' + d.desc + '</div>' +
         '<div class="ws-effect">' + d.effectText(lvl) +
-        (maxed ? ' (max level)' : ' . Next: ' + d.effectText(lvl + 1)) + '</div>' +
+        (maxed ? ' (max level)' : ' . Next: ' + d.effectText(lvl + 1)) +
+        (levelGated ? ' . Requires Pilot Level 2 (earn XP: scan, collect, missions).' : '') + '</div>' +
         '<div class="ws-buy"><span class="ws-cost">' + costChips(cost) + '</span>' +
         '<button class="ws-btn" data-upgrade="' + d.id + '"' +
         (maxed || !afford ? ' disabled' : '') + '>' +
-        (maxed ? 'MAXED' : afford ? 'BUY' : 'NEED MORE') + '</button></div>' +
+        (maxed ? 'MAXED' : levelGated ? 'NEEDS LV 2' : afford ? 'BUY' : 'NEED MORE') + '</button></div>' +
         '</div>';
     }
     dom.list.innerHTML = html;
@@ -75,6 +80,12 @@ export function createWorkshop(scanner, progress, dom) {
     if (!def) return false;
     const cost = nextCost(id);
     if (!cost) return false;
+    // M14-A: level 2 is gated behind Pilot Level 2, even by direct call.
+    if (getLevel(id) === 1 && getPilotLevel() < 2) {
+      if (dom.sound) dom.sound('deny');
+      toast(def.name + ' Lv 2 needs Pilot Level 2. Earn XP first (scan, collect, missions).', 'gold');
+      return false;
+    }
     const res = progress.getResources();
     if (!canAfford(id, res)) {
       if (dom.sound) dom.sound('deny');

@@ -6,12 +6,30 @@
 // policy) and resumed on every later gesture. Mute persists in
 // localStorage under bbh-muted. No em dashes anywhere.
 
-// Voice budget: at most 6 one shot voices at once, extra plays are
-// dropped instead of stacking. Nodes are stopped and disconnected
-// on ended so a long session does not leak oscillators.
+// M15-C final mix pass (after M14-D): dialog was the one important cue
+// below the audibility target (peak 0.094 post-master, 2.4x the engine
+// bed, under the 0.10 / 2.5x bar), so it goes 0.11 to 0.13. The
+// landing thump comes down a touch more (0.18 to 0.16, low 0.10 to
+// 0.09) for stacking headroom. scanHi, ufo and boost each rise one
+// notch (0.06 to 0.07, 0.08 to 0.09, 0.06 to 0.07) so the shimmer,
+// the event cue and the boost sweep stay audible over the bed.
+// Engine hum and master do not move: the bed already meets its target
+// (max 0.046 raw, 0.039 post-master). Trigger logic untouched.
+const MIX = {
+  master: 0.85,
+  uiClick: 0.10, scan: 0.15, scanHi: 0.07, collect: 0.14,
+  discovery: 0.14, mission: 0.15, landing: 0.16, landingLow: 0.09,
+  purchase: 0.08, deny: 0.09, dialog: 0.13, ufo: 0.09,
+  warp: 0.12, warpLow: 0.07, boost: 0.07,
+  engineBase: 0.014, engineSpeed: 0.020, engineBoost: 0.012,
+};
 
 const MUTE_KEY = 'bbh-muted';
 const MAX_VOICES = 6;
+
+// Voice budget: at most 6 one shot voices at once, extra plays are
+// dropped instead of stacking. Nodes are stopped and disconnected
+// on ended so a long session does not leak oscillators.
 
 export function createAudio() {
   let ctx = null;
@@ -41,7 +59,7 @@ export function createAudio() {
     if (!AC) return null;
     ctx = new AC();
     master = ctx.createGain();
-    master.gain.value = muted ? 0 : 0.9;
+    master.gain.value = muted ? 0 : MIX.master;
     master.connect(ctx.destination);
     engineFilter = ctx.createBiquadFilter();
     engineFilter.type = 'lowpass';
@@ -79,7 +97,7 @@ export function createAudio() {
   function setMuted(m) {
     muted = !!m;
     try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) { /* ignore */ }
-    if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 0.9, ctx.currentTime, 0.02);
+    if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : MIX.master, ctx.currentTime, 0.02);
     return muted;
   }
   function toggleMute() { return setMuted(!muted); }
@@ -117,30 +135,30 @@ export function createAudio() {
   }
 
   const SOUNDS = {
-    uiClick() { tone({ type: 'square', freq: 740, freqEnd: 620, dur: 0.06, vol: 0.08 }); },
+    uiClick() { tone({ type: 'square', freq: 740, freqEnd: 620, dur: 0.06, vol: MIX.uiClick }); },
     scan() {
-      tone({ type: 'sine', freq: 280, freqEnd: 880, dur: 0.45, vol: 0.13 });
-      tone({ type: 'sine', freq: 560, freqEnd: 1320, dur: 0.4, vol: 0.05, delay: 0.05 });
+      tone({ type: 'sine', freq: 280, freqEnd: 880, dur: 0.45, vol: MIX.scan });
+      tone({ type: 'sine', freq: 560, freqEnd: 1320, dur: 0.4, vol: MIX.scanHi, delay: 0.05 });
     },
-    collect() { notes([660, 990], 'sine', 0.13, 0.08, 0.14); },
-    discovery() { notes([523, 659, 784], 'sine', 0.12, 0.09, 0.28); },
-    mission() { notes([392, 523, 659, 784], 'sine', 0.13, 0.11, 0.3); },
+    collect() { notes([660, 990], 'sine', MIX.collect, 0.08, 0.14); },
+    discovery() { notes([523, 659, 784], 'sine', MIX.discovery, 0.09, 0.28); },
+    mission() { notes([392, 523, 659, 784], 'sine', MIX.mission, 0.11, 0.3); },
     landing() {
-      tone({ type: 'sine', freq: 110, freqEnd: 38, dur: 0.7, vol: 0.22 });
-      tone({ type: 'sine', freq: 55, freqEnd: 30, dur: 0.5, vol: 0.12, delay: 0.05 });
+      tone({ type: 'sine', freq: 110, freqEnd: 38, dur: 0.7, vol: MIX.landing });
+      tone({ type: 'sine', freq: 55, freqEnd: 30, dur: 0.5, vol: MIX.landingLow, delay: 0.05 });
     },
-    purchase() { notes([880, 1318], 'square', 0.07, 0.07, 0.13); },
-    deny() { tone({ type: 'square', freq: 180, freqEnd: 140, dur: 0.12, vol: 0.08 }); },
+    purchase() { notes([880, 1318], 'square', MIX.purchase, 0.07, 0.13); },
+    deny() { tone({ type: 'square', freq: 180, freqEnd: 140, dur: 0.12, vol: MIX.deny }); },
     dialog() {
       dialogCount += 1;
-      tone({ type: 'sine', freq: dialogCount % 2 ? 520 : 560, dur: 0.07, vol: 0.09 });
+      tone({ type: 'sine', freq: dialogCount % 2 ? 520 : 560, dur: 0.07, vol: MIX.dialog });
     },
-    ufo() { notes([380, 470, 560, 470], 'sine', 0.07, 0.16, 0.2); },
+    ufo() { notes([380, 470, 560, 470], 'sine', MIX.ufo, 0.16, 0.2); },
     warp() {
-      tone({ type: 'sine', freq: 180, freqEnd: 1200, dur: 1.2, vol: 0.11 });
-      tone({ type: 'sine', freq: 60, freqEnd: 90, dur: 1.2, vol: 0.08 });
+      tone({ type: 'sine', freq: 180, freqEnd: 1200, dur: 1.2, vol: MIX.warp });
+      tone({ type: 'sine', freq: 60, freqEnd: 90, dur: 1.2, vol: MIX.warpLow });
     },
-    boost() { tone({ type: 'sawtooth', freq: 200, freqEnd: 900, dur: 0.5, vol: 0.05 }); },
+    boost() { tone({ type: 'sawtooth', freq: 200, freqEnd: 900, dur: 0.5, vol: MIX.boost }); },
   };
 
   function play(name) {
@@ -159,7 +177,7 @@ export function createAudio() {
   function setEngine(norm, boosting, active) {
     if (!ctx) return;
     const n = Math.max(0, Math.min(1, norm || 0));
-    const target = active ? 0.022 + n * 0.028 + (boosting ? 0.018 : 0) : 0;
+    const target = active ? MIX.engineBase + n * MIX.engineSpeed + (boosting ? MIX.engineBoost : 0) : 0;
     const freq = 48 + n * 55 + (boosting ? 30 : 0);
     engineFreq = freq;
     engineGain.gain.setTargetAtTime(target, ctx.currentTime, 0.12);
@@ -177,6 +195,7 @@ export function createAudio() {
       engineFreq: Math.round(engineFreq),
       engineOn: !!(ctx && engineGain && engineGain.gain.value > 0.001),
       played: played.slice(-12),
+      mix: { ...MIX }, // M14-D: expose the mix table for verification
     };
   }
 

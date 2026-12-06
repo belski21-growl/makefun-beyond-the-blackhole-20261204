@@ -9,20 +9,47 @@
 
 import { PLANETS } from './flight.js';
 import { buildPlanetShape } from './planetshapes.js';
+import { NPC_BUILDERS } from './npc.js';
 import {
   PLANET_DATA, getPlanetData, getZone, isHollowUnlocked,
   getUnlockProgress, UNLOCK_RULE_TEXT,
 } from './planetdata.js';
 
-// Flight x/z mapped onto the chart area (percent of chart box).
-// North (far planets, z -285) is the top of the chart; the ship starts
-// at the bottom and the black hole sits below it. M12c: the x range
-// covers -140..140 so the Toonworld and Letterverse nodes (x -125 and
-// 125) sit inside the chart with their labels unclipped.
-function toChart(x, z) {
-  const cx = 8 + ((x + 140) / 280) * 84;
-  const cy = 10 + ((z + 290) / 310) * 80;
-  return { x: Math.max(8, Math.min(92, cx)), y: Math.max(8, Math.min(92, cy)) };
+// M15-E orbit layout (ref 215312): the black hole sits at the center
+// of the chart and every planet rides its own concentric ring around
+// it, instead of the old flight-coordinate scatter. Ring radius r is
+// a fraction of half the chart's smaller side, angle a in degrees
+// (0 = east, positive clockwise on screen because y points down).
+// Angles and radii were picked so no two nodes come within 90 px of
+// each other at the 1280x720 chart size (nearest pair Hollowveil to
+// Toonworld, 95 px center to center) and the rings fill the chart
+// (outer ring 0.88 of half the short side, so the Astra node stays
+// inside the chart instead of clipping at the top edge). The YOU
+// marker rides an inner ring of its own (r 0.16), its angle taken
+// from the ship's flight bearing so it moves as the ship moves.
+// Node buttons are positioned in pixels inside drawChart, where the
+// chart size is known, so the DOM nodes sit exactly on the canvas
+// rings at any panel size.
+const ORBIT = {
+  nexus:  { r: 0.32, a: 210 },
+  donut:  { r: 0.44, a: 330 },
+  hollow: { r: 0.55, a: 130 },
+  toon:   { r: 0.67, a: 80 },
+  letter: { r: 0.78, a: 20 },
+  astra:  { r: 0.88, a: 245 },
+};
+function orbitPx(id, w, h) {
+  const o = ORBIT[id];
+  const R = Math.min(w, h) / 2;
+  const rad = (o.a * Math.PI) / 180;
+  return { x: w / 2 + Math.cos(rad) * o.r * R, y: h / 2 + Math.sin(rad) * o.r * R };
+}
+function shipOrbitPx(x, z, w, h) {
+  const ang = (x === 0 && z === 0)
+    ? 90 : (Math.atan2(z, x) * 180) / Math.PI;
+  const R = Math.min(w, h) / 2;
+  const rad = (ang * Math.PI) / 180;
+  return { x: w / 2 + Math.cos(rad) * 0.16 * R, y: h / 2 + Math.sin(rad) * 0.16 * R };
 }
 
 export function createGalaxyMap(dom) {
@@ -89,23 +116,15 @@ export function createGalaxyMap(dom) {
       '<circle cx="16.5" cy="6" r="1.4" fill="#ff5a5a"/></svg>';
   }
 
-  // Build one DOM node button per planet, positioned over the chart.
-  // Cartographic nudge: Astra Anime and Hollowveil chart within 45 px
-  // of each other, so their 28 px dots and labels collide. A small
-  // vertical nudge (Astra up, Hollowveil down) separates dot from
-  // label without moving any other node; chart positions still encode
-  // the real flight coordinates.
-  const NODE_NUDGE = { astra: -14, hollow: 12 };
+  // Build one DOM node button per planet. Positions are set in
+  // pixels by drawChart (layoutNodes), where the chart size is known,
+  // so each node sits exactly on its orbit ring.
   const nodeEls = {};
   for (const p of PLANETS) {
     const data = getPlanetData(p.id);
     const btn = document.createElement('button');
     btn.className = 'map-node';
     btn.dataset.planet = p.id;
-    const pos = toChart(p.pos[0], p.pos[2]);
-    btn.style.left = pos.x + '%';
-    btn.style.top = pos.y + '%';
-    if (NODE_NUDGE[p.id]) btn.style.marginTop = NODE_NUDGE[p.id] + 'px';
     btn.innerHTML =
       '<span class="map-node-dot" style="--pc:' + data.color + '">' + mapNodeIcon(p.id) + '</span>' +
       '<span class="map-node-label">' + p.name + '</span>' +
@@ -134,48 +153,130 @@ export function createGalaxyMap(dom) {
       ctx.beginPath(); ctx.arc(s.x * w, s.y * h, s.r * window.devicePixelRatio, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
-    // Faint grid.
-    ctx.strokeStyle = 'rgba(85,217,232,0.08)';
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 6; i++) {
-      ctx.beginPath(); ctx.moveTo((w / 6) * i, 0); ctx.lineTo((w / 6) * i, h); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, (h / 5) * i); ctx.lineTo(w, (h / 5) * i); ctx.stroke();
-    }
-    const P = (id) => {
-      const p = PLANETS.find((q) => q.id === id);
-      const c = toChart(p.pos[0], p.pos[2]);
-      return { x: (c.x / 100) * w, y: (c.y / 100) * h };
-    };
-    const origin = toChart(shipPos.x, shipPos.z);
-    const ox = (origin.x / 100) * w, oy = (origin.y / 100) * h;
-    // Circular star map (master board section 8): concentric orbit
-    // rings around the ship, with a warm glow at the center, so the
-    // chart reads as a round star map instead of a flat grid.
-    const ringR = Math.min(w, h);
-    const glow = ctx.createRadialGradient(ox, oy, 0, ox, oy, ringR * 0.22);
-    glow.addColorStop(0, 'rgba(255,200,87,0.16)');
-    glow.addColorStop(1, 'rgba(255,200,87,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(ox, oy, ringR * 0.22, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(85,217,232,0.13)';
+    const cx = w / 2, cy = h / 2;
+    const R = Math.min(w, h) / 2;
+    const P = (id) => orbitPx(id, w, h);
+    const you = shipOrbitPx(shipPos.x, shipPos.z, w, h);
+    const ox = you.x, oy = you.y;
+    // M15-E: concentric orbit rings around the black hole at the chart
+    // center, one ring per planet, like the reference star chart.
+    // The rings are drawn first so nodes and routes sit on top.
+    ctx.strokeStyle = 'rgba(85,217,232,0.20)';
     ctx.lineWidth = 1 * window.devicePixelRatio;
-    for (const f of [0.14, 0.26, 0.38, 0.5]) {
-      ctx.beginPath(); ctx.arc(ox, oy, ringR * f, 0, Math.PI * 2); ctx.stroke();
+    for (const id in ORBIT) {
+      ctx.beginPath(); ctx.arc(cx, cy, ORBIT[id].r * R, 0, Math.PI * 2); ctx.stroke();
     }
+    // Black hole at the center: warm glow, dark disc, bright orange
+    // accretion ring and a thin photon ring, like the menu black hole.
+    const dpr = window.devicePixelRatio;
+    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, 46 * dpr);
+    glow.addColorStop(0, 'rgba(255,170,60,0.55)');
+    glow.addColorStop(0.45, 'rgba(255,140,40,0.18)');
+    glow.addColorStop(1, 'rgba(255,140,40,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(cx, cy, 46 * dpr, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(cx, cy, 13 * dpr, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ff9a3c';
+    ctx.lineWidth = 2.5 * dpr;
+    ctx.beginPath(); ctx.arc(cx, cy, 16 * dpr, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,240,200,0.9)';
+    ctx.lineWidth = 1 * dpr;
+    ctx.beginPath(); ctx.arc(cx, cy, 13.5 * dpr, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,154,60,0.9)';
+    ctx.font = '700 ' + (10 * dpr) + 'px "BBH Sans", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('BLACK HOLE', cx, cy + 32 * dpr);
+    // Place the DOM nodes and the YOU marker on the rings, in pixels.
+    for (const p of PLANETS) {
+      const pos = P(p.id);
+      nodeEls[p.id].style.left = pos.x + 'px';
+      nodeEls[p.id].style.top = pos.y + 'px';
+    }
+    dom.mapPlayer.style.left = ox + 'px';
+    dom.mapPlayer.style.top = oy + 'px';
     const unlocked = isHollowUnlocked();
+    // M16-3: a route leg that passes too close to the black hole is
+    // drawn as a quadratic curve that bulges around the disc instead
+    // of a straight line through it. A leg curves when its closest
+    // approach to the chart center is under BH_CLEAR (disc radius 13
+    // plus margin, device px); legs that already clear stay exactly
+    // straight. The control point sits past the leg's closest point
+    // M, on the radial line from the center through M, pushed out by
+    // the smallest k that leaves the sampled curve clear of the disc
+    // (26 px), clear of the BLACK HOLE label (1 px) and clear of the
+    // other planet nodes (18 px). The search runs once per chart
+    // draw, so the detour follows the YOU marker as the ship moves.
+    // At the 3-move pose this curves donut->hollow (closest 15.3 px,
+    // through the ring) and YOU->toon (closest 13.4 px, grazing the
+    // disc); the other five legs clear by 26.8 px or more and stay
+    // straight. If the chord ran through the center, the bulge falls
+    // back to the segment perpendicular.
+    const BH_CLEAR = 26 * dpr;
+    const BH_LABEL = { x0: cx - 33 * dpr, x1: cx + 33 * dpr, y0: cy + 25 * dpr, y1: cy + 32 * dpr };
+    function routeLeg(ax, ay, bx, by) {
+      const dx = bx - ax, dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      let tStar = len2 ? ((cx - ax) * dx + (cy - ay) * dy) / len2 : 0;
+      tStar = Math.max(0, Math.min(1, tStar));
+      const mx = ax + tStar * dx, my = ay + tStar * dy;
+      let ux = mx - cx, uy = my - cy;
+      const dMin = Math.hypot(ux, uy);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      if (dMin >= BH_CLEAR) { ctx.lineTo(bx, by); ctx.stroke(); return; }
+      if (dMin < 0.5) { ux = -dy; uy = dx; }
+      const ulen = Math.hypot(ux, uy);
+      ux /= ulen; uy /= ulen;
+      const others = [];
+      for (const id in ORBIT) {
+        const p = P(id);
+        if ((p.x !== ax || p.y !== ay) && (p.x !== bx || p.y !== by)) others.push(p);
+      }
+      function curveClear(k) {
+        const cpx = mx + ux * k, cpy = my + uy * k;
+        let minC = 1e9, minL = 1e9, minN = 1e9;
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const px = (1 - t) * (1 - t) * ax + 2 * (1 - t) * t * cpx + t * t * bx;
+          const py = (1 - t) * (1 - t) * ay + 2 * (1 - t) * t * cpy + t * t * by;
+          minC = Math.min(minC, Math.hypot(px - cx, py - cy));
+          const lx = Math.max(BH_LABEL.x0 - px, 0, px - BH_LABEL.x1);
+          const ly = Math.max(BH_LABEL.y0 - py, 0, py - BH_LABEL.y1);
+          minL = Math.min(minL, Math.hypot(lx, ly));
+          for (const o of others) minN = Math.min(minN, Math.hypot(px - o.x, py - o.y));
+        }
+        return { minC, minL, minN };
+      }
+      let bestK = 90, bestScore = -1e9;
+      for (let k = 2; k <= 90; k += 2) {
+        const c = curveClear(k);
+        if (c.minC >= BH_CLEAR && c.minL >= 1 * dpr && c.minN >= 18 * dpr) { bestK = k; break; }
+        const score = Math.min(c.minC - BH_CLEAR, c.minL, (c.minN - 18 * dpr) / 2);
+        if (score > bestScore) { bestScore = score; bestK = k; }
+      }
+      ctx.quadraticCurveTo(mx + ux * bestK, my + uy * bestK, bx, by);
+      ctx.stroke();
+    }
     // Route lines: solid cyan to open planets, dashed purple to Hollowveil.
     ctx.lineWidth = 1.5 * window.devicePixelRatio;
     ctx.strokeStyle = 'rgba(85,217,232,0.45)';
     ctx.setLineDash([]);
     for (const id of ['nexus', 'donut']) {
       const t = P(id);
-      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(t.x, t.y); ctx.stroke();
+      routeLeg(ox, oy, t.x, t.y);
     }
+    // M17-3b: only the Nexus Prime leg to Hollowveil is drawn. The
+    // Donutopia leg is NOT drawn: it crossed the YOU to Toonworld leg
+    // east of the black hole disc (0.2 px gap, see M17-3) and seven
+    // curve shapes failed to separate them. Hollowveil stays connected
+    // through Nexus Prime, so the map stays fully connected.
+    // Connectivity data is untouched: this only removes one draw call.
     ctx.strokeStyle = unlocked ? 'rgba(138,111,214,0.7)' : 'rgba(138,111,214,0.35)';
     ctx.setLineDash([6 * window.devicePixelRatio, 5 * window.devicePixelRatio]);
-    for (const id of ['nexus', 'donut']) {
-      const t = P(id), hv = P('hollow');
-      ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.lineTo(hv.x, hv.y); ctx.stroke();
+    {
+      const t = P('nexus'), hv = P('hollow');
+      routeLeg(t.x, t.y, hv.x, hv.y);
     }
     ctx.setLineDash([]);
     // M12b routes: solid cyan to the two new landable planets, dashed
@@ -183,23 +284,13 @@ export function createGalaxyMap(dom) {
     ctx.strokeStyle = 'rgba(85,217,232,0.45)';
     for (const id of ['toon', 'letter']) {
       const t = P(id);
-      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(t.x, t.y); ctx.stroke();
+      routeLeg(ox, oy, t.x, t.y);
     }
     ctx.strokeStyle = 'rgba(255,143,179,0.5)';
     ctx.setLineDash([6 * window.devicePixelRatio, 5 * window.devicePixelRatio]);
     const lt = P('letter'), at = P('astra');
-    ctx.beginPath(); ctx.moveTo(lt.x, lt.y); ctx.lineTo(at.x, at.y); ctx.stroke();
+    routeLeg(lt.x, lt.y, at.x, at.y);
     ctx.setLineDash([]);
-    // Black hole marker at the bottom edge (the way back home).
-    const bx = w * 0.5, by = h * 0.97;
-    ctx.fillStyle = '#000';
-    ctx.strokeStyle = '#ff9a3c';
-    ctx.lineWidth = 2 * window.devicePixelRatio;
-    ctx.beginPath(); ctx.arc(bx, by, 7 * window.devicePixelRatio, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,154,60,0.8)';
-    ctx.font = (10 * window.devicePixelRatio) + 'px Arial';
-    ctx.textAlign = 'center';
-    ctx.fillText('BLACK HOLE', bx, by - 12 * window.devicePixelRatio);
   }
 
   // M13-galaxymap: the planet preview is a real 3D render of the
@@ -229,6 +320,7 @@ export function createGalaxyMap(dom) {
   previewCam.position.set(0, 3, 58);
   previewCam.lookAt(0, 1.5, 0);
   let previewGroup = null;
+  let previewNpc = null;
   function renderPlanetPreview(id) {
     if (previewGroup) {
       previewScene.remove(previewGroup);
@@ -241,9 +333,62 @@ export function createGalaxyMap(dom) {
       });
       previewGroup = null;
     }
+    if (previewNpc) {
+      previewScene.remove(previewNpc);
+      previewNpc.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+      previewNpc = null;
+    }
     const data = getPlanetData(id);
     previewGroup = buildPlanetShape({ id, color: data ? data.colorHex : 0xffffff });
+    // M15-B: the gold A monument (0xd9a441) melts into the gold sphere
+    // of the same color in this preview, same as the menu before M14-D.
+    // Recolor only the A boxes (legs 15 tall, bar 7.2 wide, apex, all
+    // BoxGeometry in gold, none of them the 2.2 glyph cubes) to dark
+    // bronze, the same perceived color as the menu's 0x8a5a14. The
+    // literal menu hex does NOT work here: the preview lights (ambient
+    // 0.95 + directional 1.2, no tone mapping) blow 0x8a5a14 out to pale
+    // yellow, and even 0x4a2f0e only renders as medium tan (148,122,101
+    // on the leg faces, barely darker than the sphere at (250,200,85)).
+    // So the preview uses a much darker base 0x2e1c08 that renders as
+    // dark bronze under these lights. Preview instance only:
+    // buildPlanetShape makes fresh materials per call, so flight keeps
+    // the original gold A.
+    if (id === 'letter') {
+      previewGroup.traverse((o) => {
+        if (!o.isMesh || !o.material || !o.material.color) return;
+        if (o.material.color.getHex() !== 0xd9a441) return;
+        const gp = o.geometry && o.geometry.parameters;
+        if (!gp || gp.width === undefined) return;
+        const isCube = gp.width === 2.2 && gp.height === 2.2 && gp.depth === 2.2;
+        if (isCube) return;
+        o.material.color.setHex(0x2e1c08);
+        o.material.emissive.setHex(0x2e1c08);
+        o.material.emissiveIntensity = 0.35;
+      });
+    }
     previewScene.add(previewGroup);
+    // M14-A Astra teaser: MIRA, the chibi anime guide, stands in the
+    // 3D preview beside the pagoda planet. She is a teaser only: the
+    // planet stays LOCKED, no landing zone is offered for Astra.
+    // M15-B: scale 3 to 6, moved from the right edge (8,-10,26) to
+    // center-front (0,-11,26). At scale 3 she was ~42 px tall in the
+    // 150 px circle, a small dot at the rim; at scale 6 she is ~84 px
+    // tall, about 56 percent of the circle, with her pink twin-tails,
+    // red dress and MIRA nameplate readable. Feet sit at y -11, inside
+    // the circle with margin, clear of the pagoda (base y 7) and the
+    // torii (x -11) behind her.
+    if (id === 'astra') {
+      previewNpc = NPC_BUILDERS.mira();
+      previewNpc.scale.setScalar(6);
+      previewNpc.position.set(0, -11, 26);
+      previewScene.add(previewNpc);
+    }
     previewRenderer.render(previewScene, previewCam);
   }
 
@@ -301,6 +446,13 @@ export function createGalaxyMap(dom) {
         '<br>Progress: Nexus Prime ' + (prog.nexus ? 'landed' : 'not visited') +
         ' &nbsp;.&nbsp; Donutopia ' + (prog.donut ? 'landed' : 'not visited') + '</p>'
       : '';
+    // M14-A: MIRA teaser card under the Astra lock note. Her 3D chibi
+    // figure stands in the preview above; this card carries her voice.
+    const teaser = id === 'astra'
+      ? '<div class="map-teaser"><div class="map-teaser-head">MEET MIRA . SAKURA GUIDE</div>' +
+        '<p class="map-teaser-quote">"Hi! I am MIRA, your guide to Astra Anime. The landing window opens in a future update, but I am already here waiting."</p>' +
+        '<p>Finish the mission chain first. MIRA waits under the torii gate with a trade no workshop sells: one Sprite Stardust for a guide-kept secret. Landing stays locked until the update.</p></div>'
+      : '';
     const charted = locked ? 0 : Math.round((data.discovery / 100) * 8);
     const hz = hazardLevel(data.hazard);
     d.innerHTML =
@@ -314,6 +466,7 @@ export function createGalaxyMap(dom) {
       '</div>' +
       '<p class="map-detail-desc">' + data.desc + '</p>' +
       lockNote +
+      teaser +
       '<div class="map-gauges">' +
         '<div class="map-gauge"><div class="g-lbl">CHARTED <span>' + (locked ? '??' : data.discovery + '%') + '</span></div>' + gauge(charted, '') + '</div>' +
         '<div class="map-gauge"><div class="g-lbl">HAZARD <span>' + data.hazard.split(':')[0] + '</span></div>' + gauge(hz, hazardClass(data.hazard)) + '</div>' +
@@ -382,9 +535,6 @@ export function createGalaxyMap(dom) {
     if (v) {
       const ship = dom.getShipPos ? dom.getShipPos() : null;
       if (ship) shipPos = { x: ship.x, z: ship.z };
-      const origin = toChart(shipPos.x, shipPos.z);
-      dom.mapPlayer.style.left = origin.x + '%';
-      dom.mapPlayer.style.top = origin.y + '%';
       refreshNodes();
       drawChart();
       // Keep the previous selection when reopening; start clean otherwise.
